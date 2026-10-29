@@ -43,6 +43,12 @@ dotnet run --project examples/Metaheuristics.Examples/Metaheuristics.Examples.cs
 
 完整示例演示单次求解和实验 Case 的组装，源码见 [`Program.cs`](examples/Metaheuristics.Examples/Program.cs)。
 
+学习重复实验时，从用户手册的[Experiments 教程](docs/guides/user-guide.md#使用-experiments-组织重复实验)开始。教程将自定义配置、Case 和工厂连起来，演示参数网格搜索、算法比较、场景比较以及结果读取；完整可运行源码位于独立的 [ExperimentTutorial 项目](examples/Metaheuristics.ExperimentTutorial/Program.cs)：
+
+```powershell
+dotnet run --project examples/Metaheuristics.ExperimentTutorial/Metaheuristics.ExperimentTutorial.csproj --configuration Release
+```
+
 ## 开发与验证
 
 ```powershell

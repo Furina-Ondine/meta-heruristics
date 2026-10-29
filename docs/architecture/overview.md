@@ -24,8 +24,8 @@
 | --- | --- |
 | Core | 连续 Problem、策略协议、评估与比较、运行 Context、封闭随机源、停止、轨迹、汇总及单次 Runner；只提供单点评估契约 |
 | Algorithms | 内置连续优化器、强类型参数、Optimizer 私有种群/缓冲及私有 SIMD 算术 |
-| Experiments | typed Case、RunGroup 计划、seed 排程、有界 Worker、部分失败/取消、结果存储与统计 |
-| Examples | 单次运行、内置算法及可替换 Optimizer 的实验组装示例 |
+| Experiments | typed Case、RunGroup 计划、seed 排程、有界 Worker、部分失败/取消、内存结果快照与统计 |
+| Examples | 单次运行、内置算法及可替换 Optimizer 的实验组装示例；参数网格、算法和场景比较教程 |
 | Tests | Core、算法、Experiment 的契约、数值、隔离与生命周期测试 |
 | Benchmarks | 局部内核、随机采样、完整 run、工作区复用及 RunGroup 调度对照 |
 
@@ -81,6 +81,8 @@ Cases + repetition/seed 计划
 
 RunGroupCount 控制每个 Case 的拆分，所有 Group 受统一并发上限约束。seed 与结果定位不依赖 Worker 完成顺序。一次非取消运行异常会记录失败并为剩余 repetition 重建 Group 环境；取消返回已完成的部分实验结果。单次 Runner 的取消则抛出异常，不能混同两种入口的结果语义。实现入口见 [ExperimentRunner](../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs)，调度证据见 [RunGroup 基准](../benchmarks/run-group-scheduling.md)。
 
+`TConfiguration` 是调用方自定义的配置类型。Case 持有配置并在创建 Group 时把它传给调用方工厂；Experiments 不解释配置字段。工厂将这些参数转换成实际的 Problem、Optimizer 和 RunOptions，也可能使用固定在工厂中的其他条件。结果保留 CaseId，不携带原配置或工厂。概念、配置来源和可运行用例见[Experiments 教程](../guides/user-guide.md#使用-experiments-组织重复实验)，模块结构、源码地图与扩展边界见[开发者手册](developer-guide.md#接入-experiments)。
+
 ## 所有权与生命周期
 
 | 对象或数据 | 生命周期与所有者 | 复用、共享和失效边界 |
@@ -105,6 +107,7 @@ Algorithms 使用私有 512/256/128 完整块级联与标量尾部，源码生�
 
 ## 已知限制与证据范围
 
+- 实验结果当前只保存在进程内存中。库没有实验结果 CSV/JSON 保存、归档读取、断点续跑或实时进度通知入口；进程中断无法靠内存结果恢复已完成的实验。运行轨迹也按当前 TraceOptions 在内存中收集，其采集方式见[用户手册](../guides/user-guide.md)。
 - 当前随机源报告有本机 128/256/512 位矩阵；[SPEC-0011 至 SPEC-0014 的算法报告](../specs/simd-review.md)有普通硬件环境的完整 run 和受限 Vector128 局部测量。该证据只覆盖报告中的算法与版本；位宽矩阵不能自动解释为仅 AVX2 或 ARM64 实测。
 - 这些算法报告尚未提供仅 AVX2 和 ARM64 的完整性能覆盖；部分历史报告缺少稳定的被测源码身份或原始报告。详见各 Verification 的证据限制，不据此宣称所有平台性能通过。
 - 固定迭代完整 run 数据衡量执行吞吐，不表示达到给定精度的求解时间。源码或运行时变更后，旧性能证据不能自动代表新版本。
