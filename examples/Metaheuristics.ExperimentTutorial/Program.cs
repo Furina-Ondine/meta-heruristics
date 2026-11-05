@@ -1,4 +1,3 @@
-using System.Globalization;
 using Anastasya.Metaheuristics.Algorithms.Bat;
 using Anastasya.Metaheuristics.Algorithms.Pso;
 using Anastasya.Metaheuristics.Core.Execution;
@@ -6,21 +5,39 @@ using Anastasya.Metaheuristics.Core.Problems;
 using Anastasya.Metaheuristics.Core.Randomness;
 using Anastasya.Metaheuristics.Experiments.Configuration;
 using Anastasya.Metaheuristics.Experiments.Execution;
-using Anastasya.Metaheuristics.Experiments.Results;
 using Anastasya.Metaheuristics.ExperimentTutorial;
+
+#region output-options
+var mergeDemo = args.Length > 0 && args[0] == "--merge-demo";
+var outputRoot = Path.GetFullPath(args.Length > (mergeDemo ? 1 : 0)
+    ? args[mergeDemo ? 1 : 0]
+    : Path.Combine(".artifacts", "experiment-tutorial"));
+var outputOptions = new ExperimentOutputOption(ExperimentOutputType.Csv, outputRoot)
+{
+    SavePosition = true,
+    SaveTrace = false,
+};
+Console.WriteLine($"Output root: {outputRoot}");
+#endregion
+
+if (mergeDemo)
+{
+    await RunMergeDemo(outputOptions);
+    return;
+}
 
 #region execution-options
 // 四组示例共享同一组 seed，便于比较相同 repetition 的结果。
 const int repetitions = 3;
 var seeds = new ulong[] { 10001, 10002, 10003 };
-var executionOptions = new ExperimentExecutionOptions
+var executionOptions = new ExperimentExecutionOptions(outputOptions)
 {
     Seeds = seeds,
     GlobalMaxConcurrency = 2,
 };
 #endregion
 
-// 每个区域都是同一个可运行教程的一部分；后面的 factory 和结果读取区域被这些调用复用。
+// 每个区域都是同一个可运行教程的一部分；后面的 factory 被这些调用复用。
 
 #region single-case
 // 先运行一个最小 Case。省略 runGroupCount 时，每个 Case 使用一个顺序 RunGroup。
@@ -35,32 +52,27 @@ var singleCaseConfiguration = new CaseConfiguration(
     LowerBound: -5,
     UpperBound: 5);
 #endregion
-var singleCaseConfigurations = new Dictionary<string, CaseConfiguration>(StringComparer.Ordinal)
-{
-    [singleCaseId] = singleCaseConfiguration,
-};
 #region case-definition
 var singleCase = new ExperimentCase<CaseConfiguration>(
     id: singleCaseId,
     configuration: singleCaseConfiguration,
     repetitions: repetitions,
-    createGroup: static (configuration, _) => CreateGroup(configuration));
+    createGroup: static (configuration, _) => CreateGroup(configuration),
+    conditions: CreateConditions(singleCaseConfiguration));
 #endregion
 #region execute-experiment
-var singleCaseResult = await ExperimentRunner.RunAsync(
+await ExperimentRunner.RunAsync(
     new ExperimentDefinition(
     [
         singleCase,
     ]),
     executionOptions);
 #endregion
-PrintResults("Single Case", singleCaseResult, singleCaseConfigurations);
 #endregion
 
 #region parameter-grid
 // 参数网格由调用方展开；每个参数组合都有独立的 CaseId 和 Configuration。
 #region grid-expansion
-var gridConfigurations = new Dictionary<string, CaseConfiguration>(StringComparer.Ordinal);
 var gridCases = new List<ExperimentCase>();
 // 这里固定 Sphere 和维度，只扫描种群规模与迭代上限。
 const int gridDimension = 2;
@@ -77,21 +89,18 @@ foreach (var populationSize in new[] { 20, 40 })
             LowerBound: -5,
             UpperBound: 5);
         var caseId = $"grid-pso-sphere-pop{populationSize}-iter{maxIterations}";
-        gridConfigurations.Add(caseId, configuration);
         gridCases.Add(CreateCase(caseId, configuration, repetitions));
     }
 }
 #endregion
 
-var gridResult = await ExperimentRunner.RunAsync(
+await ExperimentRunner.RunAsync(
     new ExperimentDefinition(gridCases),
     executionOptions);
-PrintResults("PSO parameter grid", gridResult, gridConfigurations);
 #endregion
 
 #region algorithm-comparison
 // 固定同一个 Sphere 场景、迭代上限和种群规模，只改变算法；相同 repetition 使用相同 seed。
-var algorithmConfigurations = new Dictionary<string, CaseConfiguration>(StringComparer.Ordinal);
 var algorithmCases = new List<ExperimentCase>();
 var algorithmComparisonBase = new CaseConfiguration(
     AlgorithmKind.Pso,
@@ -106,20 +115,17 @@ foreach (var algorithm in new[] { AlgorithmKind.Pso, AlgorithmKind.Bat })
 {
     var configuration = algorithmComparisonBase with { Algorithm = algorithm };
     var caseId = $"algorithm-{algorithm.ToString().ToLowerInvariant()}-sphere";
-    algorithmConfigurations.Add(caseId, configuration);
     algorithmCases.Add(CreateCase(caseId, configuration, repetitions));
 }
 #endregion
 
-var algorithmResult = await ExperimentRunner.RunAsync(
+await ExperimentRunner.RunAsync(
     new ExperimentDefinition(algorithmCases),
     executionOptions);
-PrintResults("Algorithm comparison", algorithmResult, algorithmConfigurations);
 #endregion
 
 #region scenario-comparison
 // 固定 PSO 和预算，只改变问题场景；不同场景的边界也作为 Configuration 的一部分。
-var scenarioConfigurations = new Dictionary<string, CaseConfiguration>(StringComparer.Ordinal);
 var scenarioCases = new List<ExperimentCase>();
 var scenarioComparisonBase = new CaseConfiguration(
     AlgorithmKind.Pso,
@@ -143,17 +149,14 @@ foreach (var (problem, lowerBound, upperBound) in new[]
         UpperBound = upperBound,
     };
     var caseId = $"scenario-pso-{problem.ToString().ToLowerInvariant()}";
-    scenarioConfigurations.Add(caseId, configuration);
     scenarioCases.Add(CreateCase(caseId, configuration, repetitions));
 }
 #endregion
 
-var scenarioResult = await ExperimentRunner.RunAsync(
+await ExperimentRunner.RunAsync(
     new ExperimentDefinition(scenarioCases),
     executionOptions);
-PrintResults("Scenario comparison", scenarioResult, scenarioConfigurations);
-// 结构验证指引：四段输出应分别显示 1/3、4/12、2/6、2/6 的 Case/run 数量；不要用固定目标值判断算法优劣。
-Console.WriteLine("Expected structure: Single Case 1/3; parameter grid 4/12; algorithm comparison 2/6; scenario comparison 2/6.");
+Console.WriteLine("Four batches saved: single 1 Case/3 runs; grid 4/12; algorithms 2/6; scenarios 2/6.");
 #endregion
 
 #region factory
@@ -167,7 +170,8 @@ static ExperimentCase<CaseConfiguration> CreateCase(
         caseId,
         configuration,
         repetitions,
-        static (caseConfiguration, _) => CreateGroup(caseConfiguration));
+        static (caseConfiguration, _) => CreateGroup(caseConfiguration),
+        conditions: CreateConditions(configuration));
 }
 
 #region group-setup
@@ -208,91 +212,73 @@ static IOptimizer CreateOptimizer(CaseConfiguration configuration)
     {
         AlgorithmKind.Pso => new PsoOptimizer(
             initializer,
-            new PsoOptimizerOptions { PopulationSize = configuration.PopulationSize }),
+            CreatePsoOptions(configuration)),
         AlgorithmKind.Bat => new BatOptimizer(
             initializer,
-            new BatOptimizerOptions { PopulationSize = configuration.PopulationSize }),
+            CreateBatOptions(configuration)),
         _ => throw new ArgumentOutOfRangeException(nameof(configuration), configuration.Algorithm, null),
     };
 }
 #endregion
+
+static PsoOptimizerOptions CreatePsoOptions(CaseConfiguration configuration) => new()
+{
+    PopulationSize = configuration.PopulationSize,
+};
+
+static BatOptimizerOptions CreateBatOptions(CaseConfiguration configuration) => new()
+{
+    PopulationSize = configuration.PopulationSize,
+};
+
+#region case-conditions
+// 工厂和条件都使用相同的选项构造函数，record 的默认 ToString 包含未覆盖的默认参数。
+static IReadOnlyDictionary<string, object?> CreateConditions(CaseConfiguration configuration) =>
+    new Dictionary<string, object?>
+    {
+        ["algorithm"] = configuration.Algorithm,
+        ["problem"] = configuration.Problem,
+        ["dimension"] = configuration.Dimension,
+        ["population_size"] = configuration.PopulationSize,
+        ["max_iterations"] = configuration.MaxIterations,
+        ["lower_bound"] = configuration.LowerBound,
+        ["upper_bound"] = configuration.UpperBound,
+        ["initializer"] = "Uniform(lower_bound, upper_bound)",
+        ["repair"] = "Clamp",
+        ["algorithm_options"] = configuration.Algorithm switch
+        {
+            AlgorithmKind.Pso => CreatePsoOptions(configuration),
+            AlgorithmKind.Bat => (object)CreateBatOptions(configuration),
+            _ => throw new ArgumentOutOfRangeException(nameof(configuration)),
+        },
+        ["trace_mode"] = OptimizationTraceMode.None,
+    };
+#endregion
 #endregion
 
-#region read-results
-// Result 没有复制原始 Configuration；调用方用 CaseId 关联自己的配置表。
-static void PrintResults(
-    string title,
-    ExperimentResult result,
-    IReadOnlyDictionary<string, CaseConfiguration> configurations)
+static async Task RunMergeDemo(ExperimentOutputOption output)
 {
-    Console.WriteLine($"=== {title} ({result.Status}) ===");
-    Console.WriteLine($"Cases: {result.Cases.Count}; runs: {result.Counts.Total}");
-    foreach (var caseResult in result.Cases)
+    var configuration = new CaseConfiguration(
+        AlgorithmKind.Pso, ProblemKind.Sphere, Dimension: 2, PopulationSize: 20,
+        MaxIterations: 10, LowerBound: -5, UpperBound: 5);
+    var firstSeed = 1;
+    foreach (var count in new[] { 30, 70 })
     {
-        #region case-summary
-        var configuration = configurations[caseResult.CaseId];
-        #region case-statistics
-        var counts = caseResult.Statistics.Counts;
-        var meanObjective = FormatNullable(caseResult.Statistics.BestObjective?.Mean);
-        #endregion
-        Console.WriteLine(
-            $"{caseResult.CaseId}: {configuration.Algorithm}/{configuration.Problem}, "
-            + $"d={configuration.Dimension}, pop={configuration.PopulationSize}, "
-            + $"status={caseResult.Status}, "
-            + $"succeeded={counts.Succeeded}, failed={counts.Failed}, "
-            + $"canceled={counts.Canceled}, not-started={counts.NotStarted}, "
-            + $"mean-objective={meanObjective}");
-        #endregion
-
-        foreach (var run in caseResult.Runs)
-        {
-            #region run-summary
-            if (run.Summary is { } summary)
+        var previousBatches = Directory.Exists(output.OutputTarget)
+            ? Directory.GetDirectories(output.OutputTarget)
+            : [];
+        await ExperimentRunner.RunAsync(
+            new ExperimentDefinition([CreateCase("merge-pso-sphere", configuration, count)]),
+            new ExperimentExecutionOptions(output)
             {
-                Console.WriteLine(
-                    $"  run {run.RepetitionIndex}, seed={run.Seed}, status={run.Status}, "
-                    + $"objective={summary.BestEvaluation.Objective.ToString("G6", CultureInfo.InvariantCulture)}, "
-                    + $"iterations={summary.Iterations}, evaluations={summary.Evaluations}, "
-                    + $"duration={summary.Duration.TotalMilliseconds.ToString("F2", CultureInfo.InvariantCulture)} ms, "
-                    + $"termination={summary.TerminationReason}");
-            }
-            else if (run.Exception is { } exception)
-            {
-                Console.WriteLine(
-                    $"  run {run.RepetitionIndex}, seed={run.Seed}, status={run.Status}, "
-                    + $"exception={exception.GetType().Name}: {exception.Message}");
-            }
-            else
-            {
-                Console.WriteLine(
-                    $"  run {run.RepetitionIndex}, seed={run.Seed}, status={run.Status}");
-            }
-            #endregion
-
-            #region best-position
-            // BestPositionMatrix 是二维只读视图；逐 run 复制位置，不能把整个矩阵当作一维数组读取。
-            if (run.Status == ExperimentExecutionStatus.Succeeded
-                && caseResult.BestPositions is { } bestPositions
-                && bestPositions.HasPosition(run.RepetitionIndex))
-            {
-                var position = new double[bestPositions.Dimension];
-                bestPositions.CopyPositionTo(run.RepetitionIndex, position);
-                Console.WriteLine(
-                    $"    best-position=[{string.Join(", ", position.Select(
-                        value => value.ToString("G6", CultureInfo.InvariantCulture)))}]");
-            }
-            #endregion
-        }
+                GlobalMaxConcurrency = 2,
+                Seeds = Enumerable.Range(firstSeed, count).Select(static seed => (ulong)seed).ToArray(),
+            });
+        var batch = Directory.GetDirectories(output.OutputTarget).Except(previousBatches, StringComparer.Ordinal).Single();
+        Console.WriteLine($"Merge batch ({count} runs): {batch}");
+        firstSeed += count;
     }
 }
-
-static string FormatNullable(double? value)
-{
-    return value is double actual
-        ? actual.ToString("G6", CultureInfo.InvariantCulture)
-        : "undefined";
-}
-#endregion
 
 #region objectives
 // Objective 只评价位置；边界恢复由 CreateProblem 组合的 Clamp Repair 负责。

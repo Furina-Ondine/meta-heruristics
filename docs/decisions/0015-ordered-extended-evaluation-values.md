@@ -4,6 +4,8 @@
 
 Accepted
 
+当前统计规则导航：扩展数值域继续由 [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md) 定义；其单样本标准差条款已由 [SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md) 局部替代。目标样本的可行性筛选及实际样本数见 [SPEC-0016 FR-008](../specs/SPEC-0016-experiment-csv-results/spec.md#fr-008统计口径)。统计结果的公开呈现与内存所有权由 [ADR-0028](0028-file-owned-experiment-results.md) 和 [SPEC-0016 FR-010](../specs/SPEC-0016-experiment-csv-results/spec.md#fr-010结果生命周期与执行入口) 替代，当前统计容器仅供内部使用，未定义值写为空字段。本记录的 nullable 及数值计算决策继续有效；下文保留当时的公共属性描述。
+
 ## 背景
 
 Core 当前用“必须有限”同时约束目标值、约束违背量和目标停止阈值。这把不能可靠排序的 `NaN` 与具有明确顺序的正负 Infinity 混为一类。放宽单个构造器又会把 Infinity 传播到比较、约束汇总和 Experiment 统计，其中直接 IEEE 算术可能产生 `NaN`。
