@@ -42,6 +42,7 @@
       {
         "files": [
           "global.json",
+          "docfx.json",
           "src/**/*.cs",
           "examples/**/*.cs",
           "examples/Metaheuristics.ExperimentTutorial/read_results.py",

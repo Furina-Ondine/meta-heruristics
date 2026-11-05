@@ -113,8 +113,8 @@ Current 先读当前条款；Partial 先读包内适用范围，再定位仍有�
 | [SPEC-0012](./SPEC-0012-cuckoo-batched-simd/spec.md) | Cuckoo 批量采样与 SIMD | `Current` | `Implemented` |
 | [SPEC-0013](./SPEC-0013-pso-simd-refinement/spec.md) | PSO SIMD 增量优化 | `Current` | `Implemented` |
 | [SPEC-0014](./SPEC-0014-firefly-simd-refinement/spec.md) | Firefly SIMD 增量优化 | `Current` | `Implemented` |
-| [SPEC-0016](./SPEC-0016-experiment-csv-results/spec.md) | 实验结果文件输出与统计生命周期 | `Current` | `Implementing` |
-| [SPEC-0017](./SPEC-0017-single-sample-standard-deviation/spec.md) | 单样本标准差表示为未定义 | `Current` | `Implementing` |
+| [SPEC-0016](./SPEC-0016-experiment-csv-results/spec.md) | 实验结果文件输出与统计生命周期 | `Current` | `Implemented` |
+| [SPEC-0017](./SPEC-0017-single-sample-standard-deviation/spec.md) | 单样本标准差表示为未定义 | `Current` | `Implemented` |
 
 ## 历史 package
 

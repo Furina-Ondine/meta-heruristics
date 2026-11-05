@@ -1,0 +1,12 @@
+{
+  "source_sha": "631035dbbadb57a4692ad74b5018d310ccdce169",
+  "source_batches": [30, 70],
+  "merged_runs": 100,
+  "objective_samples": 100,
+  "mean": 0.4781238952848625,
+  "sample_standard_deviation": 0.25428560965656377,
+  "seed_policy": "full ulong seed strings; independent Core reference uses matching seeds",
+  "checks": ["CSV parsing", "named position floats", "multiline text with CRLF", "culture-sensitive condition formatting", "ulong precision", "positions", "objectives", "counters", "trace point counts", "merged summary"],
+  "python_version": "3.12.14",
+  "result": "passed"
+}

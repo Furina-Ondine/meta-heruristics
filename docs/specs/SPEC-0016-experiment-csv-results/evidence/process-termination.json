@@ -1,0 +1,8 @@
+{
+  "source_sha": "631035dbbadb57a4692ad74b5018d310ccdce169",
+  "mode": "verify-crashes and verify-truncation",
+  "crash_run": {"complete_records": 39, "file_bytes": 8312, "accepted_bytes": 8312, "summary_present": false},
+  "crash_write": {"complete_records": 1, "file_bytes": 138, "accepted_bytes": 46, "summary_present": false},
+  "truncation_boundaries_checked": 65,
+  "result": "passed"
+}
