@@ -24,7 +24,7 @@
 | --- | --- |
 | Core | 连续 Problem、策略协议、评估与比较、运行 Context、封闭随机源、停止、轨迹、汇总及单次 Runner；只提供单点评估契约 |
 | Algorithms | 内置连续优化器、强类型参数、Optimizer 私有种群/缓冲及私有 SIMD 算术 |
-| Experiments | typed Case、RunGroup 计划、seed 排程、有界 Worker、部分失败/取消、本地 CSV 输出与 Case 标量统计 |
+| Experiments | typed Case、RunGroup 计划、seed 排程、有界 Worker、部分失败/取消、内存结果快照与统计 |
 | Examples | 单次运行、内置算法及可替换 Optimizer 的实验组装示例；参数网格、算法和场景比较教程 |
 | Tests | Core、算法、Experiment 的契约、数值、隔离与生命周期测试 |
 | Benchmarks | 局部内核、随机采样、完整 run、工作区复用及 RunGroup 调度对照 |
@@ -73,20 +73,15 @@ Core 不引用其他仓库项目，Algorithms 与 Experiments 彼此不依赖。
 ```text
 Cases + repetition/seed 计划
   → 稳定的 RunGroup plans
-  → 准备输出目录、条件文本及明细表头
   → 有界长期 Worker 领取计划
   → Group factory 创建独占 Problem / Optimizer / RunOptions
-  → Group 内顺序运行，在下次 Reset 前提交当前 run 的文件输出
-  → Case 仅累计状态计数和统计所需标量
-  → Case 收尾时补齐未开始记录、排空明细、计算汇总并释放样本
-  → 所有保存收尾完成后 Task 完成
+  → Group 内顺序运行，保存每次 Summary 与最佳位置副本
+  → 按 Case/repetition 位置组织结果并统计
 ```
 
-RunGroupCount 控制每个 Case 的拆分，所有 Group 受统一并发上限约束。run 身份与 seed 不依赖 Worker 完成顺序，CSV 按提交顺序写入。一次非取消运行异常会记录失败并为剩余 repetition 重建 Group 环境；协作取消补齐状态并完成文件收尾，Task 正常完成。单次 Runner 的取消则抛出异常。实现入口见 [ExperimentRunner](../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs)，调度证据见 [RunGroup 基准](../benchmarks/run-group-scheduling.md)。
+RunGroupCount 控制每个 Case 的拆分，所有 Group 受统一并发上限约束。seed 与结果定位不依赖 Worker 完成顺序。一次非取消运行异常会记录失败并为剩余 repetition 重建 Group 环境；取消返回已完成的部分实验结果。单次 Runner 的取消则抛出异常，不能混同两种入口的结果语义。实现入口见 [ExperimentRunner](../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs)，调度证据见 [RunGroup 基准](../benchmarks/run-group-scheduling.md)。
 
-CSV 输出归 Experiments，Core 继续负责运行与轨迹采集。同一 Case 由累计器统一串行化写入和统计更新，按有限字节容量批量写出；正常取消也排空剩余数据。保存异常直接向调用方传播，并协作停止其余工作，不转为算法失败记录。批次准备、完整记录边界与进程中断后的读取约定见 [SPEC-0016 Plan](../specs/SPEC-0016-experiment-csv-results/plan.md#文件写入与中断边界)，决策理由见 [ADR-0028](../decisions/0028-file-owned-experiment-results.md)。
-
-`TConfiguration` 是调用方自定义的配置类型。Case 持有配置并在创建 Group 时把它传给调用方工厂；Experiments 不解释配置字段。工厂将这些参数转换成实际的 Problem、Optimizer 和 RunOptions。调用方另用条件 map 描述需要保存的实际配置及默认设置；文件保留 CaseId 和条件文本，不归档配置对象或工厂。概念、配置来源和可运行用例见[Experiments 教程](../guides/user-guide.md#使用-experiments-组织重复实验)，模块结构、源码地图与扩展边界见[开发者手册](developer-guide.md#接入-experiments)。
+`TConfiguration` 是调用方自定义的配置类型。Case 持有配置并在创建 Group 时把它传给调用方工厂；Experiments 不解释配置字段。工厂将这些参数转换成实际的 Problem、Optimizer 和 RunOptions，也可能使用固定在工厂中的其他条件。结果保留 CaseId，不携带原配置或工厂。概念、配置来源和可运行用例见[Experiments 教程](../guides/user-guide.md#使用-experiments-组织重复实验)，模块结构、源码地图与扩展边界见[开发者手册](developer-guide.md#接入-experiments)。
 
 ## 所有权与生命周期
 
@@ -97,16 +92,14 @@ CSV 输出归 Experiments，Core 继续负责运行与轨迹采集。同一 Case
 | Context / RandomSource | Runner 为每个 run 新建 | 不带出 run、不跨 Group 共享，不是可替换随机后端 |
 | 种群和样本缓冲 | Optimizer | 跨正常顺序 run 复用物理存储，Reset 完整重置逻辑状态；只读本次已写入区间 |
 | Stopping Condition | 调用方配置 | 可重入，不存 run 级状态，允许并发调用 |
-| BestPosition | 借用 Optimizer 工作区 | 单次调用方按需复制；Experiment 在后续 Reset 或重建前直接格式化提交，不累计位置副本 |
-| Summary / Trace | 单次 Runner 返回给调用方；Experiment 只在当前 run 处理期间持有 | 当前 run 提交后解除持有，不随已完成 run 数量累计 |
-| Case 统计样本 | Case 累计器 | 仅计数、成功成本标量及可行目标值；汇总保存后释放 |
-| CSV 文件流与字节缓冲 | 本次 Experiment 调用 | 每 Case 独占；Case 收尾时提前关闭，异常退出时统一释放 |
+| BestPosition | 借用 Optimizer 工作区 | 非独立快照；需要持久化时复制，Experiment 在后续 run 前保存副本 |
+| Summary / 实验结果 | 返回给调用方 | Summary 保存标量结果和轨迹；实验结果另存各 run 的位置与执行状态 |
 
 IOptimizer 不保证线程安全，也不要求 IDisposable。具体借用、异常和成员生命周期以 [OptimizationContracts](../../src/Metaheuristics.Core/Execution/OptimizationContracts.cs) 的 XML 与生成式 API Reference 为准。
 
 ## 数值、随机与 SIMD 现状
 
-目标值允许正负 Infinity、拒绝 NaN；约束违背量允许非负有限值及正 Infinity。统计中的未定义结果通过 nullable 表达，不以零或 NaN 代替；单样本标准差见 [SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md)。目标指标统计成功且可行的 run，成本指标统计全部成功 run，并报告实际样本数及可行率，规则见 [SPEC-0016 FR-008](../specs/SPEC-0016-experiment-csv-results/spec.md#fr-008统计口径)。默认 Repair 为 Clamp `[0,10]`；同形状标量或逐维向量端点在创建时分派，Reflect 当前使用标量循环。其他特殊值与比较规则见 [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md) 和 [SPEC-0007](../specs/SPEC-0007-repair-boundary-shape-specialization/spec.md)。
+目标值允许正负 Infinity、拒绝 NaN；约束违背量允许非负有限值及正 Infinity。统计中的未定义结果通过 nullable 表达，不以零或 NaN 代替。默认 Repair 为 Clamp `[0,10]`；同形状标量或逐维向量端点在创建时分派，Reflect 当前使用标量循环。特殊值与比较规则见 [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md) 和 [SPEC-0007](../specs/SPEC-0007-repair-boundary-shape-specialization/spec.md)。
 
 RandomSource 由 Core 所有：单值与批量入口分别推进独立状态；批量宽度由 Vector<T>.Count 决定，不保证跨宽度批量序列一致。相同版本、运行时与执行设置下复现；Group 拆分和调度不改变 seed 排程。当前行为见 [SPEC-0010](../specs/SPEC-0010-simd-random-sampling/spec.md)，决策及旋转指令的局部例外见 [ADR-0024](../decisions/0024-adaptive-vector-random-api.md)。
 
@@ -114,7 +107,7 @@ Algorithms 使用私有 512/256/128 完整块级联与标量尾部，源码生�
 
 ## 已知限制与证据范围
 
-- 实验执行要求本地输出位置，结果由文件持有；轨迹采集与文件保存分别配置。库没有归档读取、断点续跑或实时进度通知入口。进程中断后，外部工具可使用已完整写出的记录，尚在缓冲中的近期结果可能丢失；正常取消会完整收尾。使用方式见[用户手册](../guides/user-guide.md#保存与读取实验结果)。
+- 实验结果当前只保存在进程内存中。库没有实验结果 CSV/JSON 保存、归档读取、断点续跑或实时进度通知入口；进程中断无法靠内存结果恢复已完成的实验。运行轨迹也按当前 TraceOptions 在内存中收集，其采集方式见[用户手册](../guides/user-guide.md)。
 - 当前随机源报告有本机 128/256/512 位矩阵；[SPEC-0011 至 SPEC-0014 的算法报告](../specs/simd-review.md)有普通硬件环境的完整 run 和受限 Vector128 局部测量。该证据只覆盖报告中的算法与版本；位宽矩阵不能自动解释为仅 AVX2 或 ARM64 实测。
 - 这些算法报告尚未提供仅 AVX2 和 ARM64 的完整性能覆盖；部分历史报告缺少稳定的被测源码身份或原始报告。详见各 Verification 的证据限制，不据此宣称所有平台性能通过。
 - 固定迭代完整 run 数据衡量执行吞吐，不表示达到给定精度的求解时间。源码或运行时变更后，旧性能证据不能自动代表新版本。

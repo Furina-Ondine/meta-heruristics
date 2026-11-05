@@ -54,16 +54,25 @@ var experiment = new ExperimentDefinition(
         runGroupCount: 2),
 ]);
 
-const string experimentOutput = ".artifacts/algorithm-experiments";
-await ExperimentRunner.RunAsync(
+var experimentResult = await ExperimentRunner.RunAsync(
     experiment,
-    new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, experimentOutput))
+    new ExperimentExecutionOptions
     {
         BaseSeed = 20260820,
         GlobalMaxConcurrency = 2,
     });
 
-Console.WriteLine($"Experiment files: {Path.GetFullPath(experimentOutput)}");
+Console.WriteLine($"Experiment status: {experimentResult.Status}");
+foreach (var caseResult in experimentResult.Cases)
+{
+    // 不同 Case 的相同 Repetition 使用 experimentResult.Seeds 中的同一个 seed。
+    var mean = caseResult.Statistics.BestObjective?.Mean;
+    var meanText = mean is double value
+        ? value.ToString("F6", CultureInfo.InvariantCulture)
+        : "undefined";
+    Console.WriteLine(
+        $"{caseResult.CaseId}: {caseResult.Statistics.Counts.Succeeded} succeeded; mean objective = {meanText}");
+}
 
 static ContinuousProblem CreateSphereProblem(int dimension)
 {

@@ -15,7 +15,6 @@
     <Project Path="src/Metaheuristics.Experiments/Metaheuristics.Experiments.csproj" />
   </Folder>
   <Folder Name="/tests/">
-    <Project Path="tests/Metaheuristics.OutputHarness/Metaheuristics.OutputHarness.csproj" />
     <Project Path="tests/Metaheuristics.Simd.Generators.Tests/Metaheuristics.Simd.Generators.Tests.csproj" />
     <Project Path="tests/Metaheuristics.Tests/Metaheuristics.Tests.csproj" />
   </Folder>

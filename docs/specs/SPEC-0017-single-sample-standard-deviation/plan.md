@@ -2,111 +2,108 @@
 
 ## 元数据
 
-- 状态：`Approved`
+- 状态：`Draft`
 - 对应 Spec：[`spec.md`](./spec.md)
 - Spec 基线提交：`87cb931b67aac1df720fc670c63d966fb9ca2880`
+- 当前实现调查基线：`f6f69b341934a7beb1fcc4dfbbd001d1363f1c98`
 - 覆盖需求：`FR-001`、`FR-002`、`FR-003`
-- 批准人：项目作者
-- 批准日期：2026-11-05
+- 批准人：—
+- 批准日期：—
 
 ## 当前实现调查
 
-- [ExperimentStatistics.cs](../../../src/Metaheuristics.Experiments/Results/ExperimentStatistics.cs) 的 StandardDeviation 在样本数为一时已返回 null；该分支位于 Infinity 分类和有限值计算之前。
-- DurationStatistics.StandardDeviation 及其构造参数已为 TimeSpan?。CreateDuration 仅在数值标准差有值时调用 FromTicks，均值和中位数仍经 RequireDefined 转换。
-- ExperimentStatisticsCalculator.Create 当前接收完整的 ExperimentRunResult 集合，分别物化成功与可行 run 数组，再提取各指标。改为 Case 标量样本累计、结果类型内收和文件生命周期管理由 [SPEC-0016 Plan](../SPEC-0016-experiment-csv-results/plan.md) 负责，本包承接各指标标量样本的数值计算。
-- CreateNumeric 会排序样本；均值与标准差使用缩放和补偿求和，Infinity 显式分类。FromTicks 使用 MidpointRounding.AwayFromZero 舍入到 tick。
-- [CsvCaseOutput](../../../src/Metaheuristics.Experiments/Output/CsvCaseOutput.cs) 已把 nullable 标准差交给 [CsvFormat](../../../src/Metaheuristics.Experiments/Output/CsvFormat.cs) 格式化；null 为空字段，耗时使用毫秒 F3。
-- [ExperimentRunnerTests](../../../tests/Metaheuristics.Tests/Experiments/ExperimentRunnerTests.cs) 已覆盖单样本、不同指标样本数、Infinity 和极端有限值，但断言依赖返回结果，耗时多样本预期也从返回 run 读取。[CsvOutputTests](../../../tests/Metaheuristics.Tests/Experiments/CsvOutputTests.cs) 已覆盖部分空字段行为；确定 tick 样本的数值测试需要直接使用内部统计入口。
+- [ExperimentStatistics.cs](../../../src/Metaheuristics.Experiments/Results/ExperimentStatistics.cs) 包含公开统计容器和内部 ExperimentStatisticsCalculator。Create 接收完整的 ExperimentRunResult 集合，筛选全部成功 run，再从各 run 的 Summary 提取目标值、迭代数、评价次数和耗时；目前目标值没有按最终可行性筛选。
+- NumericStatistics.StandardDeviation 使用 double?，但单样本分支返回零。DurationStatistics.StandardDeviation 及构造参数使用非空 TimeSpan，CreateDuration 经 RequireDefined 强制取得数值标准差后转换为耗时。
+- CreateNumeric 对样本排序；均值和标准差使用缩放及补偿求和，Infinity 显式分类。FromTicks 以 MidpointRounding.AwayFromZero 舍入到 tick。无成功 run 时，Case 各项指标统计为 null。
+- [ExperimentRunner](../../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs) 返回完整实验结果；[ExperimentResults.cs](../../../src/Metaheuristics.Experiments/Results/ExperimentResults.cs) 保存 run、Case 和批次结果。[ExperimentRunnerTests](../../../tests/Metaheuristics.Tests/Experiments/ExperimentRunnerTests.cs) 通过返回对象检查有限值、Infinity 和基本样本统计。
+- 当前没有 CSV 输出模块、文件集成测试或独立的标量统计测试入口。[实验教程](../../../examples/Metaheuristics.ExperimentTutorial/Program.cs) 消费内存结果。
+- 与目标的差异是单样本标准差仍为零，耗时转换无法保留未定义值；样本范围及文件生命周期由 [SPEC-0016](../SPEC-0016-experiment-csv-results/spec.md) 定义，其技术衔接需与 [SPEC-0016 Plan](../SPEC-0016-experiment-csv-results/plan.md) 一起澄清。
 
 ## 方案选择
 
-沿用内部 nullable 统计和既有数值算法。数值标准差使用 double?，耗时标准差使用 TimeSpan?，CSV 只负责格式化。统计直接消费各指标的标量样本，不增加公共统计接口、模式开关或测试专用包装。
+| 方案 | 优点 | 成本与待确认事项 | 是否采用 |
+| --- | --- | --- | --- |
+| 以现有计算器为数值修改点，再衔接 SPEC-0016 的输入与输出 | 数值变化容易与现有实现逐项比较 | 需明确两包的交付边界，避免形成无独立用途的过渡结果接口 | 待澄清 |
+| 随 SPEC-0016 确定统计输入和输出边界后，统一落实数值修改 | 可直接围绕最终数据流定义计算与测试 | 需先明确样本如何传入、未定义值如何传至文件，以及验证入口 | 待澄清 |
+
+需要明确：统计计算器接收什么数据、各指标实际样本数由何处提供、耗时转换在哪里保留 null，以及测试如何调用真实计算路径。统计容器的可见性、引用或值语义和具体类型由两包技术方案共同确定。
 
 ## 目标职责模型
 
-| 概念 | 处理 |
-| --- | --- |
-| 样本筛选与累计 | SPEC-0016 负责成功/可行口径、标量样本与状态计数 |
-| 数值及耗时计算 | 内部统计计算器负责实际样本数、nullable、Infinity、缩放及 tick 转换 |
-| 汇总格式化 | CSV 输出复用内部统计结果，null 留空，耗时沿用毫秒 F3 |
-| 结果生命周期 | SPEC-0016 负责当前 run 处理、Case 收尾和存储释放 |
-
-## 实现与行为
-
-1. 在 Case 汇总实际使用的内部数值与耗时标量入口执行统计，测试通过已有 InternalsVisibleTo 访问这些入口；不再为数值测试组装完整 run 结果。
-2. 根据当前指标样本数判断空样本和单样本。空样本保留缺失统计及零样本数；单样本保留均值、中位数和极值，标准差为 null。
-3. 保留 StandardDeviation 的单样本优先分支；两个及以上样本继续显式分类 Infinity，并沿用 n - 1 分母、有限值缩放和补偿求和。
-4. CreateDuration 保留 nullable 标准差的条件转换。仅定义的标准差进入 FromTicks，其他适用耗时统计继续沿用现有 RequireDefined 与 tick 舍入。
-5. NumericStatistics、DurationStatistics 等实际保留的统计容器由 SPEC-0016 内收为内部类型；本包维持数值字段含义，不增加公共 API。
-6. CSV 从同一内部统计结果写出标准差。缺失值为空，有限零值仍为数值零；不从已格式化的逐 run 文本重新计算统计。
+| 概念或行为 | 当前所属 | 目标职责 |
+| --- | --- | --- |
+| 样本筛选及实际样本数 | 计算器从完整 run 集合提取成功样本 | 由 SPEC-0016 明确筛选和数据交接；本包按各指标的实际样本数应用数值规则 |
+| 数值统计及耗时转换 | Experiments 统计计算器 | 仍由 Experiments 负责单样本未定义、Infinity 分类、稳定计算与耗时精度 |
+| 未定义值呈现 | 内存统计结果 | 内部保留 null，文件输出为空字段；与 SPEC-0016 确定传递边界 |
+| 结果持有和文件生命周期 | Runner 和公开结果集合 | 由 SPEC-0016 负责；本包不另设一套所有权协议 |
 
 ## 信任和验证设计
 
-| 输入或结果 | 验证位置 | 保护的不变量与失败语义 |
+| 输入或结果 | 验证责任 | 需要保证的行为 |
 | --- | --- | --- |
-| 各指标样本数 | 内部统计入口 | 使用实际样本集合长度，不以成功 run 总数替代目标样本数 |
-| Infinity 与有限样本 | 既有指标计算器 | 先分类后运算；无定义为 null，有限中间运算不溢出为 NaN |
-| 耗时标准差 | CreateDuration / FromTicks | null 不参与非空转换；有值保留现有 tick 舍入 |
-| CSV 缺失值 | 汇总输出 | null 留空，与数值零及格式化后的 0.000 区分 |
+| 各指标样本数 | 统计输入与计算边界，具体交接待澄清 | 目标样本数可与成功 run 数不同，单样本规则按当前指标应用 |
+| Infinity 与有限样本 | Experiments 数值计算 | 未定义为 null；保留显式分类、缩放及补偿求和，不能先产生 NaN 再转换 |
+| 耗时标准差 | 耗时转换边界，具体实现待澄清 | null 不进入非空转换，有定义时保留当前 tick 精度与舍入规则 |
+| 文件缺失值 | SPEC-0016 的格式化边界 | null 留空，有限零值仍为零，不从已舍入文本反算统计 |
+
+这些检查属于 Case 汇总，不进入 Core 或算法的逐候选热路径。测试入口需覆盖正式计算路径，其可访问方式在 Plan 中确定。
+
+## API 与行为变化
+
+- 数值目标：单样本标准差为 null；均值、中位数、极值保留适用的单样本值；空样本和多样本规则按 Spec 执行。
+- 耗时目标：标准差在内部计算、耗时转换和输出之间保持可空；CSV 区别空字段与数值零。
+- 公共结果入口、统计容器的呈现及调用方迁移由 SPEC-0016 协调，本计划尚未选定具体容器类型或可见性。
+- 两包技术方案需共同明确计算输入、转换位置与文件输出的数据契约，之后才能确定具体签名和文件修改范围。
 
 ## 替代与清理计划
 
-- 清除单样本标准差为零和耗时标准差必有值的断言及注释；保留多相同有限样本为零的验证。
-- 将数值回归从返回结果断言迁到内部标量统计测试；使用 CSV 验证实验入口的集成行为。结果类型删除和生命周期测试归 SPEC-0016。
-- 搜索 StandardDeviation、单样本、single sample 和 RequireDefined，核对源码、测试、示例与当前指南中的数值含义。
-- 文件读取示例把空标准差保留为缺失值，不通过默认值填零；移除统计注释中要求公开结果属性的内容由 SPEC-0016 统一处理。
+- 替代单样本标准差返回零及强制耗时标准差有值的行为；保留有定义的多样本数值规则。
+- 核对现有单样本断言、DurationStatistics 注释及所有耗时转换消费者，具体改写清单在技术方案确定后落实。
+- 数值测试需使用确定样本，集成测试需验证最终文件中的实际样本数和缺失值；测试组织及可访问方式待澄清，不预设测试包装。
+- 结果层清理由 SPEC-0016 统一负责；本包核对 StandardDeviation、单样本、single sample 和 RequireDefined 的引用。
 
 ## 连带影响矩阵
 
-| 区域 | 处理及依据 | 验证证据 |
-| --- | --- | --- |
-| Core / Algorithms | 评估域、单次执行、算法和依赖保持现有契约 | Release 回归 |
-| Experiments | 内部数值入口、nullable 耗时转换、CSV 标准差字段 | 标量单测与 CSV 测试 |
-| Tests | 单/多/空样本、Infinity、极端有限值、确定 ticks 及不同指标样本数 | 自动化测试 |
-| Examples | 文件读取示例保留空标准差，与零值区分 | 教程与读取脚本 |
-| Benchmarks | 无新增性能主张，沿用现有数值算法；无需新增基准 | 代码审查 |
-| 注释 | 内部统计说明单样本与 Infinity 的未定义规则；公共结果入口由 SPEC-0016 处理 | 注释审查与 DocFX |
-| [用户手册](../../guides/user-guide.md) | “NaN 与 Infinity”和实验统计说明单样本空字段及多样本零值 | 与测试对照 |
-| [API Overview](../../api/overview.md) | 统计类型与结果入口的可见性由 SPEC-0016 统一同步，本包核对数值链接 | DocFX 引用检查 |
-| [架构概览](../../architecture/overview.md) | “数值、随机与 SIMD 现状”保留 nullable 原则并链接本规格；数据流和所有权由 SPEC-0016 同步 | 现状文档核对 |
-| [开发者手册](../../architecture/developer-guide.md) | 统计职责仍归 Experiments；数值规则直接引用本规格 | 文档审查 |
-| [ENGINEERING](../../../ENGINEERING.md) | 数值域、责任边界与性能规则保持适用 | 文档审查 |
-| Spec / ADR 索引 | SPEC-0001 的单样本替代映射指向本包；ADR-0015 数值规则继续有效 | 文档验证器 |
+| 区域 | 是否受影响 | 具体影响或无影响理由 | 预期验证 |
+| --- | --- | --- | --- |
+| Core / Algorithms | 否 | 评估域、单次执行及随机状态不由本包改变 | Release 回归 |
+| Experiments | 是 | 单样本判断、nullable 耗时转换及与文件输出的交接 | 数值与文件行为测试 |
+| Tests | 是 | 空、单、多样本和确定 ticks；测试入口待方案确定 | 自动化测试 |
+| Examples | 是 | 按 SPEC-0016 消费文件时保留空标准差 | 示例执行与读取检查 |
+| Benchmarks | 否 | 本包不提出性能优化或加速主张 | 数值实现审查；保存成本归 SPEC-0016 |
+| XML 文档 | 是 | 按最终签名说明未定义值及耗时转换语义 | 注释与实现核对 |
+| [用户手册](../../guides/user-guide.md) | 是 | “NaN 与 Infinity”和实验统计说明单样本缺失及多相同样本为零 | 读取示例与测试对照 |
+| [API Overview](../../api/overview.md) | 是 | 按最终结果呈现同步统计入口导航 | DocFX 引用检查 |
+| [开发者手册](../../architecture/developer-guide.md) | 是 | 对齐计算、样本交接和未定义值呈现的职责 | 源码与契约核对 |
+| [架构概览](../../architecture/overview.md) | 是 | “数值、随机与 SIMD 现状”在实现后同步单样本语义；所有权由 SPEC-0016 协调 | 现状文档核对 |
+| [ENGINEERING](../../../ENGINEERING.md) | 否 | 数值域、单一职责及批准流程继续适用 | 契约审查 |
+| Spec / ADR 索引 | 是 | 核对本包与 SPEC-0001、SPEC-0016 的当前分工 | 链接与适用范围核对 |
 
 ## 需求—验证设计
 
-| 需求 | 自动化测试 | 层级与预期证据 |
+| 需求 | 需覆盖的行为 | 测试层级与预期证据 |
 | --- | --- | --- |
-| FR-001 | 有限值、正负 Infinity 单样本；四类指标标准差均缺失，其余统计保留；目标与成本指标样本数不同 | 内部标量统计单测与 CSV 集成 |
-| FR-002 | 确定 tick 样本的单样本缺失、多样本标准差和舍入；CSV 空字段与 0.000 | 内部耗时计算与汇总格式测试 |
-| FR-003 | 空样本；多个相同有限值；已知非零标准差；单侧及相反 Infinity；极端有限值 | 数值回归及 CSV 读取 |
+| FR-001 | 四类指标单样本；目标有限值及正负 Infinity；各指标样本数不同 | 数值与文件集成，入口待技术方案确定；单样本标准差缺失，其余适用统计保留 |
+| FR-002 | 耗时单样本缺失、多样本有定义、舍入及空字段与 0.000 | 确定 tick 样本与文件格式检查；不使用墙钟阈值 |
+| FR-003 | 空样本、相同有限样本、n - 1 分母、单侧及相反 Infinity、极端有限值 | 数值回归及最终文件检查 |
 
-耗时计算使用确定的 tick 标量直接测试。例如样本 [10000, 30000] ticks 的样本标准差经现有舍入为 14142 ticks，验证转换后再验证毫秒 F3 输出。单样本核对 null，多相同耗时样本核对零。不得从已舍入为三位小数的 runs.csv 耗时反推精确的内部标准差，也不以机器墙钟速度设断言阈值。
+耗时验证使用确定样本，例如 [10000, 30000] ticks 的样本标准差按当前舍入为 14142 ticks；不能从已格式化为毫秒三位小数的明细反推精确标准差。数值测试与文件集成的具体拆分、访问方式及命令待技术方案确定。
 
-有限值测试保留现有极端样本结果：同为 double.MaxValue 的样本标准差为零，正负 double.MaxValue 的样本标准差允许为正 Infinity。多样本含目标 Infinity 时标准差为 null，均值、中位数和极值按 SPEC-0001 的当前规则核对。
+## 平台与能力验证矩阵（涉及平台特定能力或性能时）
 
-实验集成通过输出文件验证四类标准差、实际样本数和缺失值，不依赖实验返回对象。SPEC-0016 负责统计筛选、文件生命周期与本包结合后的整体验收；本包 Verification 记录数值证据并链接集成结论。
+本包没有平台特定能力或性能目标。数值验证应记录实际运行环境；文件及平台行为的覆盖由 SPEC-0016 协调，未执行的平台不记为已验证。
 
-实施完成后进行两轮独立审查：先做普通缺陷 review，再做过度防御、结构精简和可读性专项 review。审查发现的问题落实修复，并复查受影响的测试和说明。
+## 风险和回退
 
-测试、教程执行及日志整理交给 Luna；负责人审查命令、退出码、失败信息和最终证据。工程验证包括 Release restore/build/test、格式检查、文档验证器、DocFX 和受影响教程：
-
-```powershell
-dotnet restore Metaheuristics.NET.slnx
-dotnet build Metaheuristics.NET.slnx --configuration Release --no-restore
-dotnet test Metaheuristics.NET.slnx --configuration Release --no-build
-dotnet format Metaheuristics.NET.slnx --verify-no-changes --no-restore
-pwsh ./eng/verify-documentation.ps1
-dotnet docfx docfx.json --warningsAsErrors
-dotnet run --project examples/Metaheuristics.ExperimentTutorial/Metaheuristics.ExperimentTutorial.csproj --configuration Release
-```
-
-Verification 逐项记录 FR-001/FR-002/FR-003、两轮审查和最终文档核对；文档核对说明实际更新位置，或给出无需修改的具体理由。
-
-## 风险和退回条件
-
-主要风险是数值标准差已为 null 而耗时转换仍要求有值，以及把不同指标样本数错误地统一为 Case 成功数。内部标量测试覆盖转换和数值计算，CSV 集成覆盖筛选后的实际字段。若需要改变数值域、统计定义或耗时精度，退回 Spec；结果生命周期和公共入口变化由 SPEC-0016 管理。
+- 可能的行为漂移：用 Case 成功数替代目标实际样本数，或数值标准差为 null 而耗时转换仍要求有值。
+- 及早发现方式：确定样本同时检查数值结果、耗时转换及最终文件字段，具体测试入口待澄清。
+- 若需要改变数值域、样本标准差定义或耗时精度，应返回 Spec 澄清；若改变结果生命周期或样本筛选，应与 SPEC-0016 协调。
 
 ## ADR 判断
 
-数值计算遵循 ADR-0015 的 nullable、Infinity 分类和有限值缩放决策，不新增数值 ADR。结果所有权、公共结果层和文件输出决策由 SPEC-0016 的 ADR 设计负责。
+nullable、Infinity 分类和稳定计算沿用 [ADR-0015](../../decisions/0015-ordered-extended-evaluation-values.md) 的数值决策。文件所有权和执行入口由 [ADR-0028](../../decisions/0028-file-owned-experiment-results.md) 及 SPEC-0016 管理。具体技术方案确定后核对是否触及这些决策；当前不新增数值决策。
+
+## 批准记录
+
+- 计划批准：—
+- 批准日期：—

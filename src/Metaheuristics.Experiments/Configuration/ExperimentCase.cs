@@ -17,12 +17,7 @@ public abstract class ExperimentCase
     /// <param name="runGroupCount">均衡拆分出的 RunGroup 数量，必须位于<c>1</c>到<paramref name="repetitions"/>之间。</param>
     /// <exception cref="ArgumentException"><paramref name="id"/> 为空或只包含空白。</exception>
     /// <exception cref="ArgumentOutOfRangeException">重复次数或 Group 数量无效。</exception>
-    /// <param name="conditions">用于输出的条件关联；复制关联结构，不深复制值对象。</param>
-    protected ExperimentCase(
-        string id,
-        int repetitions,
-        int runGroupCount,
-        IReadOnlyDictionary<string, object?>? conditions = null)
+    protected ExperimentCase(string id, int repetitions, int runGroupCount)
     {
         if (string.IsNullOrWhiteSpace(id))
         {
@@ -40,10 +35,6 @@ public abstract class ExperimentCase
         Id = id;
         Repetitions = repetitions;
         RunGroupCount = runGroupCount;
-        Conditions = new ReadOnlyDictionary<string, object?>(
-            conditions is null
-                ? new Dictionary<string, object?>(StringComparer.Ordinal)
-                : new Dictionary<string, object?>(conditions, StringComparer.Ordinal));
     }
 
     /// <summary>
@@ -60,13 +51,6 @@ public abstract class ExperimentCase
     /// 获取案例均衡拆分出的 RunGroup 数量。
     /// </summary>
     public int RunGroupCount { get; }
-
-    /// <summary>获取构造时复制的条件关联，条件值对象仍由调用方拥有。</summary>
-    /// <remarks>
-    /// Runner 在启动 Group 工厂前对各非空值调用一次默认 ToString，明细与汇总使用同一文本快照。
-    /// 调用方应在 RunAsync 前完成值对象的准备，执行期间不得并发修改这些对象。
-    /// </remarks>
-    public IReadOnlyDictionary<string, object?> Conditions { get; }
 
     internal abstract ExperimentGroupSetup CreateGroup(ExperimentGroupContext context);
 }
@@ -87,16 +71,14 @@ public sealed class ExperimentCase<TConfiguration> : ExperimentCase
     /// <param name="repetitions">独立运行次数。</param>
     /// <param name="createGroup">遵循 <see cref="ExperimentGroupFactory{TConfiguration}"/> 契约的 Group 工厂。</param>
     /// <param name="runGroupCount">RunGroup 数量；默认值一表示案例内顺序运行。</param>
-    /// <param name="conditions">输出时作为附加列的条件；键值关联在构造时复制，值对象不深复制。</param>
     /// <exception cref="ArgumentNullException">配置或工厂为 <see langword="null"/>。</exception>
     public ExperimentCase(
         string id,
         TConfiguration configuration,
         int repetitions,
         ExperimentGroupFactory<TConfiguration> createGroup,
-        int runGroupCount = 1,
-        IReadOnlyDictionary<string, object?>? conditions = null)
-        : base(id, repetitions, runGroupCount, conditions)
+        int runGroupCount = 1)
+        : base(id, repetitions, runGroupCount)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         Configuration = configuration;

@@ -1,122 +1,86 @@
+using System.Diagnostics;
 using Anastasya.Metaheuristics.Core.Execution;
 using Anastasya.Metaheuristics.Experiments.Configuration;
-using Anastasya.Metaheuristics.Experiments.Output;
 using Anastasya.Metaheuristics.Experiments.Results;
 
 namespace Anastasya.Metaheuristics.Experiments.Execution;
 
-/// <summary>规划并有界并发执行实验，将逐 run 明细和 Case 汇总保存到文件。</summary>
+/// <summary>
+/// 规划并有界并发执行多个实验 Case。
+/// </summary>
 public static class ExperimentRunner
 {
-    /// <summary>执行并保存实验；协作取消后补齐未开始记录并排空输出。</summary>
+    /// <summary>
+    /// 执行 Experiment，并在取消时返回已经完成的部分结果。
+    /// </summary>
     /// <param name="experiment">包含至少一个 Case 的实验定义。</param>
-    /// <param name="options">必需的文件输出及并发、seed 配置。</param>
-    /// <param name="cancellationToken">停止投放 Group 并协作取消优化，不取消文件收尾。</param>
-    /// <returns>执行及保存收尾完成的任务；计算失败或协作取消的具体状态记录在文件中。</returns>
-    /// <exception cref="ArgumentNullException">实验或执行配置为空。</exception>
-    /// <exception cref="ArgumentOutOfRangeException">并发度不是正数。</exception>
-    /// <exception cref="ArgumentException">seed 不足，或条件键为空白、重复或与固定列冲突。</exception>
-    /// <exception cref="IOException">准备、写入或关闭文件失败；异常不改记为计算失败。</exception>
-    /// <exception cref="UnauthorizedAccessException">输出目标不允许访问。</exception>
-    /// <remarks>条件值在启动工厂前转换一次，转换异常直接传播。保存失败会协作停止其他工作并等待 Worker 退出。
-    /// 任务正常完成不代表所有 run 成功；通过配置的输出根目录读取状态与结果。
-    /// 仅保留 Case 统计所需标量直至该 Case 汇总写完，不累计已完成 run 的完整结果。</remarks>
-    public static Task RunAsync(ExperimentDefinition experiment, ExperimentExecutionOptions options, CancellationToken cancellationToken = default)
-        => RunAsync(experiment, options, CsvExperimentOutput.DefaultBufferCapacity, cancellationToken);
-
-    internal static async Task RunAsync(ExperimentDefinition experiment, ExperimentExecutionOptions options, int outputBufferCapacity, CancellationToken cancellationToken, Func<string, FileMode, Stream>? openStream = null)
+    /// <param name="options">可选全局并发度和共享 seed 配置。</param>
+    /// <param name="cancellationToken">用于停止投放新 Group 并协作取消运行中 Group 的令牌。</param>
+    /// <returns>完整结果，或状态为取消且包含已完成 run 的部分结果。</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="experiment"/> 为 <see langword="null"/>。</exception>
+    /// <exception cref="ArgumentOutOfRangeException">全局并发度不是正数。</exception>
+    /// <exception cref="ArgumentException">显式 seed 数量不足。</exception>
+    public static async Task<ExperimentResult> RunAsync(
+        ExperimentDefinition experiment,
+        ExperimentExecutionOptions? options = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(experiment);
-        ArgumentNullException.ThrowIfNull(options);
+        options ??= new ExperimentExecutionOptions();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.GlobalMaxConcurrency);
-        var seeds = ResolveSeeds(options, experiment.Cases.Max(static item => item.Repetitions));
-        var groups = CreatePlans(experiment.Cases, seeds);
-        var caseGroups = experiment.Cases.Select(static item => new RunGroupPlan[item.RunGroupCount]).ToArray();
-        foreach (var group in groups)
-        {
-            caseGroups[group.CaseIndex][group.GroupIndex] = group;
-        }
 
-        CsvExperimentOutput? output = null;
-        CaseExecution[] cases = [];
-        var failed = false;
-        try
-        {
-            output = options.Output.OutputType switch
-            {
-                ExperimentOutputType.Csv => CsvExperimentOutput.Prepare(experiment.Cases, options.Output, options.GlobalMaxConcurrency, outputBufferCapacity, openStream),
-                _ => throw new InvalidOperationException("No writer exists for the configured output type."),
-            };
-            cases = experiment.Cases.Select((item, index) => new CaseExecution(item, caseGroups[index], output.Cases[index])).ToArray();
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            if (!stop.IsCancellationRequested)
-            {
-                using IEnumerator<RunGroupPlan> plans = groups.GetEnumerator();
-                var planGate = new object();
-                var workers = new Task[Math.Min(options.GlobalMaxConcurrency, groups.Count)];
-                for (var index = 0; index < workers.Length; index++)
-                {
-                    workers[index] = Task.Run(() => RunWorker(plans, planGate, cases, stop), CancellationToken.None);
-                }
+        var maximumRepetitions = experiment.Cases.Max(static experimentCase => experimentCase.Repetitions);
+        var seeds = ResolveSeeds(options, maximumRepetitions);
+        var executionPlan = CreatePlans(experiment.Cases, seeds);
+        var builders = experiment.Cases
+            .Select((experimentCase, caseIndex) =>
+                new CaseResultBuilder(experimentCase, executionPlan.GroupIndices[caseIndex], seeds))
+            .ToArray();
+        var executionState = new ExperimentExecutionState();
+        var stopwatch = Stopwatch.StartNew();
 
-                await Task.WhenAll(workers).ConfigureAwait(false);
+        if (!cancellationToken.IsCancellationRequested)
+        {
+            var workerCount = Math.Min(options.GlobalMaxConcurrency, executionPlan.Groups.Count);
+            using var plans = executionPlan.Groups.GetEnumerator();
+            var planGate = new object();
+            var workers = new Task[workerCount];
+            for (var workerIndex = 0; workerIndex < workers.Length; workerIndex++)
+            {
+                workers[workerIndex] = Task.Run(
+                    () => RunWorker(plans, planGate, builders, executionState, cancellationToken),
+                    CancellationToken.None);
             }
 
-            foreach (var item in cases)
-            {
-                item.Complete();
-            }
+            await Task.WhenAll(workers).ConfigureAwait(false);
         }
-        catch
-        {
-            failed = true;
-            throw;
-        }
-        finally
-        {
-            foreach (var item in cases)
-            {
-                item.ReleaseSamples();
-            }
 
-            try
-            {
-                output?.Dispose();
-            }
-            catch when (failed)
-            {
-                // 保留触发失败的异常，不用清理错误覆盖它。
-            }
-        }
+        stopwatch.Stop();
+        var caseResults = builders.Select(static builder => builder.Build()).ToArray();
+        var counts = ExperimentStatisticsCalculator.CreateCounts(
+            caseResults.SelectMany(static caseResult => caseResult.Runs));
+        var status = ResolveExperimentStatus(counts, executionState.StartedGroupCount);
+        return new ExperimentResult(status, caseResults, seeds, counts, stopwatch.Elapsed);
     }
 
-    private static void RunWorker(IEnumerator<RunGroupPlan> plans, object planGate, CaseExecution[] cases, CancellationTokenSource stop)
+    private static void RunWorker(
+        IEnumerator<RunGroupPlan> plans,
+        object planGate,
+        IReadOnlyList<CaseResultBuilder> builders,
+        ExperimentExecutionState executionState,
+        CancellationToken cancellationToken)
     {
-        try
+        while (TryTakePlan(plans, planGate, cancellationToken, out var plan))
         {
-            while (TryTakePlan(plans, planGate, stop.Token, out var plan))
-            {
-                var execution = cases[plan!.CaseIndex];
-                ExecutePlan(plan, execution, stop.Token);
-                execution.GroupCompleted();
-            }
-        }
-        catch
-        {
-            try
-            {
-                stop.Cancel();
-            }
-            catch (AggregateException)
-            {
-                // 取消回调错误不能覆盖触发停止的基础设施异常。
-            }
-
-            throw;
+            ExecutePlan(plan!, builders[plan!.CaseIndex], executionState, cancellationToken);
         }
     }
 
-    private static bool TryTakePlan(IEnumerator<RunGroupPlan> plans, object planGate, CancellationToken cancellationToken, out RunGroupPlan? plan)
+    private static bool TryTakePlan(
+        IEnumerator<RunGroupPlan> plans,
+        object planGate,
+        CancellationToken cancellationToken,
+        out RunGroupPlan? plan)
     {
         lock (planGate)
         {
@@ -131,112 +95,142 @@ public static class ExperimentRunner
         }
     }
 
-    private static void ExecutePlan(RunGroupPlan plan, CaseExecution execution, CancellationToken cancellationToken)
+    private static void ExecutePlan(
+        RunGroupPlan plan,
+        CaseResultBuilder builder,
+        ExperimentExecutionState executionState,
+        CancellationToken cancellationToken)
     {
         if (cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
-        execution.GroupStarted();
-        ExperimentGroupSetup? setup = null;
-        for (var offset = 0; offset < plan.RepetitionIndices.Length; offset++)
+        executionState.MarkGroupStarted();
+        builder.MarkGroupStarted();
+        var nextRunOffset = 0;
+        ExperimentGroupSetup setup;
+        try
+        {
+            setup = CreateSetup(plan, builder, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            builder.SetFailed(plan.RepetitionIndices, exception);
+            return;
+        }
+
+        while (nextRunOffset < plan.RepetitionIndices.Length)
         {
             if (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
 
-            if (setup is null)
+            var repetitionIndex = plan.RepetitionIndices[nextRunOffset];
+            var seed = plan.Seeds[nextRunOffset];
+            try
             {
+                var summary = OptimizationRunner.Execute(
+                    setup.Problem,
+                    setup.Optimizer,
+                    setup.RunOptions,
+                    seed,
+                    cancellationToken);
+                builder.SetSucceeded(repetitionIndex, summary, setup.Optimizer.BestPosition);
+                nextRunOffset++;
+            }
+            catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+            {
+                builder.SetCanceled(repetitionIndex, exception);
+                return;
+            }
+            catch (Exception exception)
+            {
+                builder.SetFailed(repetitionIndex, exception);
+                nextRunOffset++;
+                if (nextRunOffset >= plan.RepetitionIndices.Length
+                    || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
                 try
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    setup = plan.Case.CreateGroup(new ExperimentGroupContext(plan.Case.Id, plan.GroupIndex, plan.RepetitionIndices, plan.Seeds, cancellationToken));
-                    ArgumentNullException.ThrowIfNull(setup.RunOptions.Trace);
-                    execution.EnsureDimension(setup.Problem.Dimension);
+                    // 异常可能留下不完整状态；丢弃旧引用并为剩余 run 创建全新 Group 环境。
+                    setup = CreateSetup(plan, builder, cancellationToken);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     return;
                 }
-                catch (Exception exception)
+                catch (Exception rebuildException)
                 {
-                    for (var remaining = offset; remaining < plan.RepetitionIndices.Length; remaining++)
-                    {
-                        execution.Record(plan, remaining, ExperimentExecutionStatus.Failed, null, default, exception);
-                    }
-
+                    builder.SetFailed(plan.RepetitionIndices.AsSpan(nextRunOffset), rebuildException);
                     return;
                 }
-            }
-
-            OptimizationRunSummary? summary = null;
-            ReadOnlySpan<double> position = default;
-            Exception? error = null;
-            var status = ExperimentExecutionStatus.Succeeded;
-            try
-            {
-                summary = OptimizationRunner.Execute(setup.Problem, setup.Optimizer, setup.RunOptions, plan.Seeds[offset], cancellationToken);
-                position = setup.Optimizer.BestPosition;
-                execution.EnsurePositionLength(position.Length);
-            }
-            catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
-            {
-                status = ExperimentExecutionStatus.Canceled;
-                error = exception;
-                summary = null;
-                position = default;
-            }
-            catch (Exception exception)
-            {
-                status = ExperimentExecutionStatus.Failed;
-                error = exception;
-                summary = null;
-                position = default;
-                setup = null;
-            }
-
-            // 输出和累计在计算 catch 之外完成，I/O 失败不能触发算法重建。
-            execution.Record(plan, offset, status, summary, position, error);
-            if (status == ExperimentExecutionStatus.Canceled)
-            {
-                return;
             }
         }
     }
 
-    private static List<RunGroupPlan> CreatePlans(IReadOnlyList<ExperimentCase> cases, ulong[] seeds)
+    private static ExperimentGroupSetup CreateSetup(
+        RunGroupPlan plan,
+        CaseResultBuilder builder,
+        CancellationToken cancellationToken)
     {
-        var groups = new List<RunGroupPlan>(cases.Sum(static item => item.RunGroupCount));
-        var maximumGroupCount = cases.Max(static item => item.RunGroupCount);
+        cancellationToken.ThrowIfCancellationRequested();
+        var context = new ExperimentGroupContext(
+            plan.Case.Id,
+            plan.GroupIndex,
+            plan.RepetitionIndices,
+            plan.Seeds,
+            cancellationToken);
+        var setup = plan.Case.CreateGroup(context);
+        ArgumentNullException.ThrowIfNull(setup.RunOptions.Trace);
+        builder.EnsureDimension(setup.Problem.Dimension);
+        return setup;
+    }
+
+    private static ExperimentPlan CreatePlans(IReadOnlyList<ExperimentCase> cases, ulong[] seeds)
+    {
+        var maximumGroupCount = cases.Max(static experimentCase => experimentCase.RunGroupCount);
+        var groups = new List<RunGroupPlan>(cases.Sum(static experimentCase => experimentCase.RunGroupCount));
+        var groupIndices = cases
+            .Select(static experimentCase => new int[experimentCase.Repetitions])
+            .ToArray();
         for (var groupIndex = 0; groupIndex < maximumGroupCount; groupIndex++)
         {
             for (var caseIndex = 0; caseIndex < cases.Count; caseIndex++)
             {
-                var item = cases[caseIndex];
-                if (groupIndex >= item.RunGroupCount)
+                var experimentCase = cases[caseIndex];
+                if (groupIndex >= experimentCase.RunGroupCount)
                 {
                     continue;
                 }
 
-                var baseSize = item.Repetitions / item.RunGroupCount;
-                var remainder = item.Repetitions % item.RunGroupCount;
+                var baseSize = experimentCase.Repetitions / experimentCase.RunGroupCount;
+                var remainder = experimentCase.Repetitions % experimentCase.RunGroupCount;
                 var size = baseSize + (groupIndex < remainder ? 1 : 0);
                 var start = (groupIndex * baseSize) + Math.Min(groupIndex, remainder);
-                var indices = new int[size];
+                var repetitionIndices = new int[size];
                 var groupSeeds = new ulong[size];
                 for (var offset = 0; offset < size; offset++)
                 {
-                    indices[offset] = start + offset;
-                    groupSeeds[offset] = seeds[start + offset];
+                    var repetitionIndex = start + offset;
+                    repetitionIndices[offset] = repetitionIndex;
+                    groupSeeds[offset] = seeds[repetitionIndex];
+                    groupIndices[caseIndex][repetitionIndex] = groupIndex;
                 }
 
-                groups.Add(new RunGroupPlan(caseIndex, item, groupIndex, indices, groupSeeds));
+                groups.Add(new RunGroupPlan(caseIndex, experimentCase, groupIndex, repetitionIndices, groupSeeds));
             }
         }
 
-        return groups;
+        return new ExperimentPlan(groups, groupIndices);
     }
 
     private static ulong[] ResolveSeeds(ExperimentExecutionOptions options, int requiredCount)
@@ -245,18 +239,175 @@ public static class ExperimentRunner
         {
             if (options.Seeds.Count < requiredCount)
             {
-                throw new ArgumentException("The explicit seed list must cover the largest case repetition count.", nameof(options));
+                throw new ArgumentException(
+                    "The explicit seed list must cover the largest case repetition count.",
+                    nameof(options));
             }
 
             return options.Seeds.Take(requiredCount).ToArray();
         }
 
         var seeds = new ulong[requiredCount];
-        for (var index = 0; index < seeds.Length; index++)
+        for (var repetitionIndex = 0; repetitionIndex < seeds.Length; repetitionIndex++)
         {
-            seeds[index] = unchecked(options.BaseSeed + (ulong)index);
+            seeds[repetitionIndex] = unchecked(options.BaseSeed + (ulong)repetitionIndex);
         }
 
         return seeds;
     }
+
+    private static ExperimentExecutionStatus ResolveExperimentStatus(ExperimentRunCounts counts, int startedGroupCount)
+    {
+        if (startedGroupCount == 0)
+        {
+            return ExperimentExecutionStatus.NotStarted;
+        }
+
+        if (counts.Canceled > 0 || counts.NotStarted > 0)
+        {
+            return ExperimentExecutionStatus.Canceled;
+        }
+
+        return counts.Failed > 0
+            ? ExperimentExecutionStatus.Failed
+            : ExperimentExecutionStatus.Succeeded;
+    }
+
+    private sealed class CaseResultBuilder
+    {
+        private readonly ExperimentCase _case;
+        private readonly int[] _groupIndices;
+        private readonly object _matrixGate = new();
+        private readonly ExperimentRunResult?[] _runs;
+        private readonly IReadOnlyList<ulong> _seeds;
+        private BestPositionMatrix? _bestPositions;
+        private int _startedGroupCount;
+
+        public CaseResultBuilder(
+            ExperimentCase experimentCase,
+            int[] groupIndices,
+            IReadOnlyList<ulong> seeds)
+        {
+            _case = experimentCase;
+            _groupIndices = groupIndices;
+            _seeds = seeds;
+            _runs = new ExperimentRunResult?[experimentCase.Repetitions];
+        }
+
+        public void MarkGroupStarted()
+        {
+            Interlocked.Increment(ref _startedGroupCount);
+        }
+
+        public void EnsureDimension(int dimension)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dimension);
+            lock (_matrixGate)
+            {
+                if (_bestPositions is null)
+                {
+                    _bestPositions = new BestPositionMatrix(_case.Repetitions, dimension);
+                    return;
+                }
+
+                if (_bestPositions.Dimension != dimension)
+                {
+                    throw new InvalidOperationException(
+                        "All run groups in an experiment case must use the same problem dimension.");
+                }
+            }
+        }
+
+        public void SetSucceeded(
+            int repetitionIndex,
+            OptimizationRunSummary summary,
+            ReadOnlySpan<double> bestPosition)
+        {
+            var matrix = _bestPositions
+                ?? throw new InvalidOperationException("The case position matrix has not been initialized.");
+            matrix.SetPosition(repetitionIndex, bestPosition);
+            _runs[repetitionIndex] = CreateRunResult(
+                repetitionIndex,
+                ExperimentExecutionStatus.Succeeded,
+                summary,
+                null);
+        }
+
+        public void SetFailed(int repetitionIndex, Exception exception)
+        {
+            _runs[repetitionIndex] = CreateRunResult(
+                repetitionIndex,
+                ExperimentExecutionStatus.Failed,
+                null,
+                exception);
+        }
+
+        public void SetFailed(ReadOnlySpan<int> repetitionIndices, Exception exception)
+        {
+            foreach (var repetitionIndex in repetitionIndices)
+            {
+                SetFailed(repetitionIndex, exception);
+            }
+        }
+
+        public void SetCanceled(int repetitionIndex, OperationCanceledException exception)
+        {
+            _runs[repetitionIndex] = CreateRunResult(
+                repetitionIndex,
+                ExperimentExecutionStatus.Canceled,
+                null,
+                exception);
+        }
+
+        public ExperimentCaseResult Build()
+        {
+            var runs = new ExperimentRunResult[_runs.Length];
+            for (var repetitionIndex = 0; repetitionIndex < runs.Length; repetitionIndex++)
+            {
+                runs[repetitionIndex] = _runs[repetitionIndex]
+                    ?? CreateRunResult(repetitionIndex, ExperimentExecutionStatus.NotStarted, null, null);
+            }
+
+            var statistics = ExperimentStatisticsCalculator.Create(runs);
+            var status = ResolveCaseStatus(statistics.Counts, Volatile.Read(ref _startedGroupCount));
+            return new ExperimentCaseResult(_case.Id, status, runs, _bestPositions, statistics);
+        }
+
+        private ExperimentRunResult CreateRunResult(
+            int repetitionIndex,
+            ExperimentExecutionStatus status,
+            OptimizationRunSummary? summary,
+            Exception? exception)
+        {
+            return new ExperimentRunResult(
+                _case.Id,
+                _groupIndices[repetitionIndex],
+                repetitionIndex,
+                _seeds[repetitionIndex],
+                status,
+                summary,
+                exception);
+        }
+
+        private static ExperimentExecutionStatus ResolveCaseStatus(ExperimentRunCounts counts, int startedGroupCount)
+        {
+            if (startedGroupCount == 0)
+            {
+                return ExperimentExecutionStatus.NotStarted;
+            }
+
+            if (counts.Canceled > 0 || counts.NotStarted > 0)
+            {
+                return ExperimentExecutionStatus.Canceled;
+            }
+
+            return counts.Failed > 0
+                ? ExperimentExecutionStatus.Failed
+                : ExperimentExecutionStatus.Succeeded;
+        }
+    }
+
+    private sealed record ExperimentPlan(
+        IReadOnlyList<RunGroupPlan> Groups,
+        IReadOnlyList<int[]> GroupIndices);
 }

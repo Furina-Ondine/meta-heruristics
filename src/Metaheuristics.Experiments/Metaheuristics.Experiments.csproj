@@ -5,7 +5,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Metaheuristics.Core\Metaheuristics.Core.csproj" />
-    <InternalsVisibleTo Include="Metaheuristics.Tests" />
-    <InternalsVisibleTo Include="Metaheuristics.OutputHarness" />
   </ItemGroup>
 </Project>

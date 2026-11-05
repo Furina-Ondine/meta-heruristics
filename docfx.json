@@ -42,17 +42,11 @@
       {
         "files": [
           "global.json",
-          "docfx.json",
           "src/**/*.cs",
           "examples/**/*.cs",
-          "examples/Metaheuristics.ExperimentTutorial/read_results.py",
           "examples/Metaheuristics.ExperimentTutorial/Metaheuristics.ExperimentTutorial.csproj",
           "benchmarks/**/*.cs",
-          "tests/Metaheuristics.Tests/Experiments/*.cs",
-          "tests/Metaheuristics.OutputHarness/*.cs",
-          "tests/Metaheuristics.OutputHarness/Metaheuristics.OutputHarness.csproj",
-          "docs/specs/**/evidence/*.csv",
-          "docs/specs/**/evidence/*.json"
+          "tests/Metaheuristics.Tests/Experiments/ExperimentRunnerTests.cs"
         ]
       }
     ],
