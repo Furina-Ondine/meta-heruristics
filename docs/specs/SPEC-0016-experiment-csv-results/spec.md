@@ -3,14 +3,14 @@
 ## 元数据
 
 - 编号：`SPEC-0016`
-- 状态：`Approved`
+- 状态：`Implementing`
 - 当前适用性：`Current`
 - 创建日期：2026-10-29
 - 批准人：项目作者
 - 批准日期：2026-11-05
 - 替代：实验内存结果及返回入口、目标值统计的样本筛选规则
 - 被替代：无
-- 相关 ADR：[ADR-0003](../../decisions/0003-project-and-package-boundaries.md)、[ADR-0015](../../decisions/0015-ordered-extended-evaluation-values.md)、[ADR-0027](../../decisions/0027-run-result-snapshots-and-local-output.md)
+- 相关 ADR：[ADR-0003](../../decisions/0003-project-and-package-boundaries.md)、[ADR-0015](../../decisions/0015-ordered-extended-evaluation-values.md)、[ADR-0028](../../decisions/0028-file-owned-experiment-results.md)
 
 ## 当前适用范围
 
