@@ -16,9 +16,9 @@
 
 2026-09-18 按既有批准整理适用性，不改写历史需求正文或验收结果。
 
-2026-10-31：[SPEC-0017 FR-001/FR-002](../SPEC-0017-single-sample-standard-deviation/spec.md) 已批准，替代 FR-005 中“StandardDeviation 在样本数为一时为零”，以及“有限值保持现有结果”对单样本标准差的约束：单样本标准差改为 null，耗时标准差改用 TimeSpan?。新行为尚待实施，原始正文和历史验收事实保留。
+2026-10-31：[SPEC-0017 FR-001/FR-002](../SPEC-0017-single-sample-standard-deviation/spec.md) 已批准，替代 FR-005 中“StandardDeviation 在样本数为一时为零”，以及“有限值保持现有结果”对单样本标准差的约束。单样本标准差改为未定义；内部表示见 [SPEC-0017 Plan](../SPEC-0017-single-sample-standard-deviation/plan.md)。新行为尚待实施，原始正文和历史验收事实保留。
 
-FR-001 至 FR-004、NFR-001 及 FR-005 的其余规则继续有效，包括目标停止、均值、中位数、极值与多样本 Infinity 规则。统计样本筛选的目标变更见已批准的 [SPEC-0016 FR-008](../SPEC-0016-experiment-csv-results/spec.md)。
+FR-001 至 FR-004、NFR-001 及 FR-005 的其余规则继续有效，包括目标停止、均值、中位数、极值与多样本 Infinity 规则。统计样本筛选的目标变更见 [SPEC-0016 FR-008](../SPEC-0016-experiment-csv-results/spec.md)。
 
 ## 问题与动机
 
