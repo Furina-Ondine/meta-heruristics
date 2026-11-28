@@ -1,6 +1,6 @@
 # RunGroup 调度基准
 
-本文保留固定 Worker 仍是生产实现时的调度对照。模拟的 Group 只做同步计算，测量范围限于调度。当前批次采用 `Parallel.ForEachAsync` 和异步文件保存，实际保存成本见 [SPEC-0016 验证](../specs/SPEC-0016-experiment-csv-results/verification.md#代表性批次成本)。
+本文保留固定 Worker 仍是生产实现时的调度对照。模拟的 Group 只做同步计算，测量范围限于调度。当前批次采用 `Parallel.ForEachAsync` 和异步文件保存，当前运行入口见[生产库基准](README.md)。
 
 ## 要回答的问题
 
@@ -18,7 +18,7 @@
 
 ## 方法
 
-基准代码位于 [`RunGroupSchedulingBenchmarks.cs`](../../benchmarks/Metaheuristics.Benchmarks/RunGroupSchedulingBenchmarks.cs)，使用 BenchmarkDotNet 0.15.8 的内存和线程诊断器。
+当时的基准代码位于 `benchmarks/Metaheuristics.Benchmarks/RunGroupSchedulingBenchmarks.cs`，使用 BenchmarkDotNet 0.15.8 的内存和线程诊断器。
 
 测试环境：
 
@@ -37,7 +37,7 @@
 | `AlternatingLongShort` | 长短计划按输入顺序交替。 |
 | `SingleLongTail` | 前 127 个计划很短，最后一个计划是短计划的 128 倍。 |
 
-运行命令：
+以下命令记录当时版本的运行方式。
 
 ```powershell
 dotnet run --project benchmarks/Metaheuristics.Benchmarks/Metaheuristics.Benchmarks.csproj `

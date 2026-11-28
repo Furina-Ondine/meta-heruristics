@@ -1,9 +1,11 @@
-using System.Numerics;
-using System.Runtime.Intrinsics.X86;
+using Anastasya.Metaheuristics.Benchmarks.Experiments;
 using BenchmarkDotNet.Running;
 
-Console.WriteLine(
-    $"Vector<ulong>.Count={Vector<ulong>.Count} Vector<double>.Count={Vector<double>.Count} " +
-    $"HardwareAccelerated={Vector.IsHardwareAccelerated} Avx512F={Avx512F.IsSupported} " +
-    $"Runtime={Environment.Version} MaxVectorTBitWidth={Environment.GetEnvironmentVariable("DOTNET_MaxVectorTBitWidth")}");
-BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
+if (args.Length > 0 && args[0] == "--peak-memory")
+{
+    return await PeakMemoryCommand.RunAsync(args).ConfigureAwait(false);
+}
+
+var summaries = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
+return summaries.Any(summary => summary.HasCriticalValidationErrors ||
+    summary.Reports.Any(report => !report.Success)) ? 1 : 0;

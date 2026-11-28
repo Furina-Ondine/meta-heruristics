@@ -216,7 +216,7 @@ Algorithms   ──→ Core
 Experiments  ──→ Core
 Examples     ──→ Core + Algorithms + Experiments
 Tests        ──→ Core + Algorithms + Experiments
-Benchmarks   ──→ Core + Algorithms
+Benchmarks   ──→ Core + Algorithms + Experiments
 ```
 
 完成变更前至少执行：
@@ -231,4 +231,4 @@ dotnet docfx docfx.json --warningsAsErrors
 dotnet format Metaheuristics.NET.slnx --verify-no-changes --no-restore
 ```
 
-当前项目结构和运行流程见[架构概览](overview.md)，具体类型入口见 [API Overview](../api/overview.md)。
+当前项目结构和运行流程见[架构概览](overview.md)，具体类型入口见 [API Overview](../api/overview.md)。运行和维护三层用例见[生产库基准](../benchmarks/README.md)。

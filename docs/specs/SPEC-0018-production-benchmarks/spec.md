@@ -3,7 +3,7 @@
 ## 元数据
 
 - 编号：`SPEC-0018`
-- 状态：`Approved`
+- 状态：`Implementing`
 - 当前适用性：`Current`
 - 创建日期：2026-11-28
 - 批准人：项目作者
@@ -18,7 +18,7 @@
 
 ## 问题与动机
 
-现有 Benchmark 入口同时发现生产用例、旧实现副本与候选对照。仓库已有经真实优化器测量的[完整 run 用例](../../../benchmarks/Metaheuristics.Benchmarks/RandomMigrationBenchmarks.cs)。[旧 RunGroup 调度基准](../../benchmarks/run-group-scheduling.md)测量的是模拟工作负载，[SPEC-0016 的批次验证](../SPEC-0016-experiment-csv-results/verification.md#代表性批次成本)通过仓库外探针测过现行批次。维护者还缺一个统一入口，可在有代表性的负载与环境下反复测量库的时间和空间成本。
+重整前，Benchmark 入口同时发现生产用例、旧实现副本与候选对照。`RandomMigrationBenchmarks.cs` 曾测量真实优化器的完整 run。[旧 RunGroup 调度基准](../../benchmarks/run-group-scheduling.md)测量模拟工作负载，[SPEC-0016 的批次验证](../SPEC-0016-experiment-csv-results/verification.md#代表性批次成本)通过仓库外探针测量了真实批次。维护者需要统一入口，在有代表性的负载与环境下反复测量库的时间和空间成本。
 
 ## 目标
 

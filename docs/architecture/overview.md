@@ -27,17 +27,17 @@
 | Experiments | 强类型 Case、RunGroup 计划、seed 排程、有界调度、失败与取消记录、批次 CSV 输出及 Case 统计 |
 | Examples | 单次运行、内置算法及可替换 Optimizer 的实验组装示例；参数网格、算法和场景比较教程 |
 | Tests | Core、算法、Experiment 的契约、数值、隔离与生命周期测试 |
-| Benchmarks | 局部内核、随机采样、完整 run、工作区复用及 RunGroup 调度对照 |
+| Benchmarks | Core 基础操作、Algorithms 完整 run 和 Experiments 实际批次的常设性能用例与测量 |
 
 ```text
 Algorithms   ──→ Core
 Experiments  ──→ Core
 Examples     ──→ Core + Algorithms + Experiments
 Tests        ──→ Core + Algorithms + Experiments
-Benchmarks   ──→ Core + Algorithms
+Benchmarks   ──→ Core + Algorithms + Experiments
 ```
 
-Core 不引用其他仓库项目，Algorithms 与 Experiments 彼此不依赖。策略扩展方式见[开发者架构手册](developer-guide.md)，公共类型入口见 [API Overview](../api/overview.md)。
+Core 不引用其他仓库项目，Algorithms 与 Experiments 彼此不依赖。策略扩展方式见[开发者架构手册](developer-guide.md)，公共类型入口见 [API Overview](../api/overview.md)，性能用例和命令见[生产库基准](../benchmarks/README.md)。
 
 ## 责任与信任边界
 
