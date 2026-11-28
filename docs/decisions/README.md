@@ -18,7 +18,7 @@
 
 | 主题 | 当前契约或规格 | 当前决策理由 |
 | --- | --- | --- |
-| 项目定位、依赖和版本 | [ENGINEERING](../../ENGINEERING.md)、[系统概览](../architecture/overview.md) | ADR-0001/0002/0003/0007 |
+| 项目定位、依赖和版本 | [ENGINEERING](../../ENGINEERING.md)、[系统概览](../architecture/overview.md) | ADR-0001/0002/0003/0007、[Benchmarks 依赖见 ADR-0029](0029-production-benchmark-project-dependencies.md) |
 | run/Group、状态所有权和随机性 | [ENGINEERING](../../ENGINEERING.md)、[SPEC-0010](../specs/SPEC-0010-simd-random-sampling/spec.md) | [ADR-0024](0024-adaptive-vector-random-api.md)；旧 RunGroup 决策仅供追溯 |
 | 单点评估和特殊数值 | [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md)、[SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md)、[开发者手册](../architecture/developer-guide.md) | ADR-0010 的适用范围、ADR-0015 |
 | 实验结果、统计样本与本地输出 | [SPEC-0016](../specs/SPEC-0016-experiment-csv-results/spec.md)、[SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md) | [ADR-0028](0028-file-owned-experiment-results.md)、ADR-0015 |
@@ -44,6 +44,7 @@
 | [0026](0026-current-document-applicability.md) | 文档执行历史与当前适用性分离 | `Accepted` |
 | [0027](0027-run-result-snapshots-and-local-output.md) | 逐 run 结果快照与 Experiments 本地输出 | `Accepted` |
 | [0028](0028-file-owned-experiment-results.md) | 文件持有实验结果与 Case 标量统计 | `Accepted` |
+| [0029](0029-production-benchmark-project-dependencies.md) | 生产库基准的项目依赖 | `Accepted` |
 
 ## 历史 ADR
 

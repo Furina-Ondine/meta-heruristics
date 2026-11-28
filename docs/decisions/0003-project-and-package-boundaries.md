@@ -4,6 +4,8 @@
 
 状态：Accepted
 
+当前适用范围（2026-11-28）。Benchmarks 的职责及允许依赖由 [ADR-0029](0029-production-benchmark-project-dependencies.md) 局部接替。其他项目职责与允许依赖继续由本决策规定。
+
 ## 背景
 
 核心契约、算法实现、实验编排和开发辅助代码需要分离，防止具体算法或论文业务反向塑造公共运行时 API。
