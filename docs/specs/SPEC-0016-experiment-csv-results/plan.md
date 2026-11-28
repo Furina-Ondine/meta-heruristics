@@ -16,7 +16,7 @@
 - [ExperimentCase](../../../src/Metaheuristics.Experiments/Configuration/ExperimentCase.cs) 保存强类型配置和 Group 工厂，没有输出条件 map。
 - [ExperimentExecutionOptions](../../../src/Metaheuristics.Experiments/Configuration/ExperimentExecutionOptions.cs) 配置并发和 seed，没有文件输出选项。
 - [ExperimentRunner](../../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs) 创建 Group 计划及 Worker，使用 CaseResultBuilder 保留完整 run 与位置快照，返回 ExperimentResult。首次创建和异常重建、执行状态归纳需要结合目标生命周期重新安排。
-- [结果层](../../../src/Metaheuristics.Experiments/Results/ExperimentResults.cs)及 [BestPositionMatrix](../../../src/Metaheuristics.Experiments/Results/BestPositionMatrix.cs) 为公开内存结果入口，没有本地 CSV 输出模块。
+- `Results/ExperimentResults.cs` 及 `Results/BestPositionMatrix.cs` 为公开内存结果入口，没有本地 CSV 输出模块。
 - [统计计算器](../../../src/Metaheuristics.Experiments/Results/ExperimentStatistics.cs) 从完整 run 集合提取成功样本；目标指标尚未限定为成功且可行。单样本标准差为零，耗时标准差为非 nullable TimeSpan。
 - [现有测试](../../../tests/Metaheuristics.Tests/Experiments/ExperimentRunnerTests.cs)和[教程](../../../examples/Metaheuristics.ExperimentTutorial/Program.cs)消费返回结果。
 

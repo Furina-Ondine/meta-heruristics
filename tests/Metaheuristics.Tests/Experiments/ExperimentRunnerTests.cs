@@ -1,57 +1,50 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using Anastasya.Metaheuristics.Core.Execution;
 using Anastasya.Metaheuristics.Core.Problems;
 using Anastasya.Metaheuristics.Experiments.Configuration;
 using Anastasya.Metaheuristics.Experiments.Execution;
-using Anastasya.Metaheuristics.Experiments.Results;
 
 namespace Anastasya.Metaheuristics.Tests.Experiments;
 
-/// <summary>
-/// 验证 Experiment 的规划、并发、复用、容错、取消、结果和统计契约。
-/// </summary>
+/// <summary>验证实验计划、并发、失败恢复和文件结果。</summary>
 public sealed class ExperimentRunnerTests
 {
-    /// <summary>
-    /// 验证 Case 会均衡拆分、不同 Case 的 Group 会交错，并共享相同 Repetition seed。
-    /// </summary>
     [Xunit.Fact]
-    public async Task RunAsyncPlansGroupsRoundRobinAndReusesEachOptimizer()
+    public async Task RunAsyncPreservesGroupMappingAndSharedSeedsInCsv()
     {
-        var creationOrder = new ConcurrentQueue<string>();
-        var optimizers = new ConcurrentBag<SeedValueOptimizer>();
-        var firstCase = CreateRecordingCase("first", 5, 2, creationOrder, optimizers);
-        var secondCase = CreateRecordingCase("second", 5, 2, creationOrder, optimizers);
-        var experiment = new ExperimentDefinition([firstCase, secondCase]);
+        using var output = new ExperimentTemporaryDirectory();
+        var factoryCalls = new ConcurrentQueue<string>();
+        var optimizers = new ConcurrentBag<SeedPositionOptimizer>();
+        var first = CreateRecordingCase("first", 5, 2, factoryCalls, optimizers);
+        var second = CreateRecordingCase("second", 5, 2, factoryCalls, optimizers);
+        var options = CreateOptions(output.Path, "mapping", [11, 22, 33, 44, 55]);
 
-        var result = await ExperimentRunner.RunAsync(
-            experiment,
-            new ExperimentExecutionOptions
-            {
-                GlobalMaxConcurrency = 1,
-                Seeds = [11, 22, 33, 44, 55],
-            },
+        await ExperimentRunner.RunAsync(
+            new ExperimentDefinition([first, second]),
+            options,
             Xunit.TestContext.Current.CancellationToken);
 
-        Xunit.Assert.Equal(ExperimentExecutionStatus.Succeeded, result.Status);
-        Xunit.Assert.Equal(["first:0:0,1,2", "second:0:0,1,2", "first:1:3,4", "second:1:3,4"], creationOrder);
+        Xunit.Assert.Equal(
+            ["first:0:0,1,2", "second:0:0,1,2", "first:1:3,4", "second:1:3,4"],
+            factoryCalls);
         Xunit.Assert.Equal([2, 2, 3, 3], optimizers.Select(static optimizer => optimizer.ResetCount).Order());
-        Xunit.Assert.Equal(result.Cases[0].Runs.Select(static run => run.Seed), result.Cases[1].Runs.Select(static run => run.Seed));
-        Xunit.Assert.All(
-            result.Cases,
-            static caseResult => Xunit.Assert.Equal(
-                [0, 0, 0, 1, 1],
-                caseResult.Runs.Select(static run => run.GroupIndex)));
-        Xunit.Assert.Equal(11, result.Cases[0].BestPositions![0, 0]);
-        Xunit.Assert.Equal(55, result.Cases[1].BestPositions![4, 0]);
+
+        var rows = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "mapping", "runs.csv"));
+        var header = rows[0];
+        var firstRows = rows.Skip(1).Where(row => row[Column(header, "case_id")] == "first").OrderBy(row => int.Parse(row[Column(header, "repetition_index")], CultureInfo.InvariantCulture)).ToArray();
+        var secondRows = rows.Skip(1).Where(row => row[Column(header, "case_id")] == "second").OrderBy(row => int.Parse(row[Column(header, "repetition_index")], CultureInfo.InvariantCulture)).ToArray();
+
+        Xunit.Assert.Equal(["0", "1", "2", "3", "4"], firstRows.Select(row => row[Column(header, "repetition_index")]));
+        Xunit.Assert.Equal(["0", "0", "0", "1", "1"], firstRows.Select(row => row[Column(header, "group_index")]));
+        Xunit.Assert.Equal(["11", "22", "33", "44", "55"], firstRows.Select(row => row[Column(header, "seed")]));
+        Xunit.Assert.Equal(firstRows.Select(row => row[Column(header, "seed")]), secondRows.Select(row => row[Column(header, "seed")]));
     }
 
-    /// <summary>
-    /// 验证固定数量的 Worker Task 会执行真实并发，且不会超过全局上限。
-    /// </summary>
     [Xunit.Fact]
-    public async Task RunAsyncHonorsTheGlobalConcurrencyLimit()
+    public async Task RunAsyncHonorsGlobalConcurrencyAndReportsCasePeak()
     {
+        using var output = new ExperimentTemporaryDirectory();
         using var probe = new ConcurrencyProbe(requiredConcurrency: 2);
         var experimentCase = new ExperimentCase<ConcurrencyProbe>(
             "parallel",
@@ -61,23 +54,22 @@ public sealed class ExperimentRunnerTests
                 CreateProblem(),
                 new ProbedOptimizer(configuration),
                 StopImmediately()),
-            runGroupCount: 4);
+            caseMaxConcurrency: 4);
 
-        var result = await ExperimentRunner.RunAsync(
+        await ExperimentRunner.RunAsync(
             new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { GlobalMaxConcurrency = 2 },
+            CreateOptions(output.Path, "parallel", [1, 2, 3, 4], globalConcurrency: 2),
             Xunit.TestContext.Current.CancellationToken);
 
-        Xunit.Assert.Equal(ExperimentExecutionStatus.Succeeded, result.Status);
         Xunit.Assert.Equal(2, probe.MaximumConcurrency);
+        var summary = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "parallel", "summary.csv"));
+        Xunit.Assert.Equal("2", Xunit.Assert.Single(summary.Skip(1))[Column(summary[0], "peak_concurrent_runs")]);
     }
 
-    /// <summary>
-    /// 验证 run 异常后当前 Optimizer 不再复用，剩余 run 使用 Factory 重建的实例继续。
-    /// </summary>
     [Xunit.Fact]
-    public async Task RunAsyncRebuildsTheGroupAfterARunFailure()
+    public async Task RunAsyncRebuildsFailedGroupAndRecordsEveryRun()
     {
+        using var output = new ExperimentTemporaryDirectory();
         var factoryCalls = 0;
         var experimentCase = new ExperimentCase<object>(
             "rebuild",
@@ -86,62 +78,51 @@ public sealed class ExperimentRunnerTests
             (_, _) => new ExperimentGroupSetup(
                 CreateProblem(),
                 new AdvanceFailureOptimizer(Interlocked.Increment(ref factoryCalls) == 1),
-                new OptimizationRunOptions(StoppingConditions.MaxIterations(1))));
+                StopAfterOneIteration()),
+            caseMaxConcurrency: 1);
 
-        var result = await ExperimentRunner.RunAsync(
+        await ExperimentRunner.RunAsync(
             new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { GlobalMaxConcurrency = 1, Seeds = [1, 2, 3] },
+            CreateOptions(output.Path, "rebuild", [1, 2, 3]),
             Xunit.TestContext.Current.CancellationToken);
 
-        var caseResult = Xunit.Assert.Single(result.Cases);
-        Xunit.Assert.Equal(ExperimentExecutionStatus.Failed, result.Status);
         Xunit.Assert.Equal(2, factoryCalls);
+        var rows = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "rebuild", "runs.csv"));
+        var header = rows[0];
         Xunit.Assert.Equal(
-            [ExperimentExecutionStatus.Failed, ExperimentExecutionStatus.Succeeded, ExperimentExecutionStatus.Succeeded],
-            caseResult.Runs.Select(static run => run.Status));
-        Xunit.Assert.False(caseResult.BestPositions!.HasPosition(0));
-        Xunit.Assert.True(caseResult.BestPositions.HasPosition(1));
-        Xunit.Assert.Equal(2, caseResult.Statistics.Counts.Succeeded);
-        Xunit.Assert.Equal(1, caseResult.Statistics.Counts.Failed);
+            ["Failed", "Succeeded", "Succeeded"],
+            rows.Skip(1).OrderBy(row => int.Parse(row[Column(header, "repetition_index")], CultureInfo.InvariantCulture))
+                .Select(row => row[Column(header, "status")]));
+        var summary = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "rebuild", "summary.csv"));
+        var summaryRow = Xunit.Assert.Single(summary.Skip(1));
+        Xunit.Assert.Equal("Failed", summaryRow[Column(summary[0], "status")]);
+        Xunit.Assert.Equal("2", summaryRow[Column(summary[0], "succeeded_count")]);
+        Xunit.Assert.Equal("1", summaryRow[Column(summary[0], "failed_count")]);
     }
 
-    /// <summary>
-    /// 验证 Group Factory 失败会把该 Group 的全部运行标记为失败，并继续其他 Group。
-    /// </summary>
     [Xunit.Fact]
-    public async Task RunAsyncMarksAllRunsFailedWhenGroupCreationFails()
+    public async Task RunAsyncRejectsInsufficientSeedsBeforeCreatingOutput()
     {
-        var factoryCalls = 0;
-        var experimentCase = new ExperimentCase<object>(
-            "factory-failure",
-            new object(),
-            repetitions: 4,
-            (_, _) =>
-            {
-                Interlocked.Increment(ref factoryCalls);
-                throw new InvalidOperationException("factory failed");
-            },
-            runGroupCount: 2);
+        using var output = new ExperimentTemporaryDirectory();
+        var experimentCase = CreateRecordingCase(
+            "seeds",
+            3,
+            1,
+            new ConcurrentQueue<string>(),
+            new ConcurrentBag<SeedPositionOptimizer>());
 
-        var result = await ExperimentRunner.RunAsync(
+        await Xunit.Assert.ThrowsAsync<ArgumentException>(() => ExperimentRunner.RunAsync(
             new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { GlobalMaxConcurrency = 2 },
-            Xunit.TestContext.Current.CancellationToken);
+            CreateOptions(output.Path, "invalid", [1, 2]),
+            Xunit.TestContext.Current.CancellationToken));
 
-        var caseResult = Xunit.Assert.Single(result.Cases);
-        Xunit.Assert.Equal(ExperimentExecutionStatus.Failed, result.Status);
-        Xunit.Assert.Equal(2, factoryCalls);
-        Xunit.Assert.All(caseResult.Runs, static run => Xunit.Assert.Equal(ExperimentExecutionStatus.Failed, run.Status));
-        Xunit.Assert.Null(caseResult.BestPositions);
-        Xunit.Assert.Null(caseResult.Statistics.BestObjective);
+        Xunit.Assert.False(Directory.Exists(System.IO.Path.Combine(output.Path, "invalid")));
     }
 
-    /// <summary>
-    /// 验证取消会保留已成功结果，区分运行中取消与尚未开始的 Repetition。
-    /// </summary>
     [Xunit.Fact]
-    public async Task RunAsyncReturnsPartialResultsForCancellation()
+    public async Task RunAsyncCompletesCancellationAndPreCanceledRunsInFiles()
     {
+        using var output = new ExperimentTemporaryDirectory();
         using var cancellation = new CancellationTokenSource();
         var experimentCase = new ExperimentCase<CancellationTokenSource>(
             "cancel",
@@ -149,314 +130,332 @@ public sealed class ExperimentRunnerTests
             repetitions: 3,
             static (source, _) => new ExperimentGroupSetup(
                 CreateProblem(),
-                new CancelOnSecondResetOptimizer(source),
-                StopImmediately()));
+                new CancelOnSecondAdvanceOptimizer(source),
+                StopAfterOneIteration()),
+            caseMaxConcurrency: 1);
 
-        var result = await ExperimentRunner.RunAsync(
+        await ExperimentRunner.RunAsync(
             new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { GlobalMaxConcurrency = 1 },
+            CreateOptions(output.Path, "cancel", [1, 2, 3]),
             cancellation.Token);
 
-        var caseResult = Xunit.Assert.Single(result.Cases);
-        Xunit.Assert.Equal(ExperimentExecutionStatus.Canceled, result.Status);
+        var rows = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "cancel", "runs.csv"));
+        var header = rows[0];
         Xunit.Assert.Equal(
-            [ExperimentExecutionStatus.Succeeded, ExperimentExecutionStatus.Canceled, ExperimentExecutionStatus.NotStarted],
-            caseResult.Runs.Select(static run => run.Status));
-        Xunit.Assert.Equal(1, result.Counts.Succeeded);
-        Xunit.Assert.Equal(1, result.Counts.Canceled);
-        Xunit.Assert.Equal(1, result.Counts.NotStarted);
-    }
+            ["Succeeded", "Canceled", "NotStarted"],
+            rows.Skip(1).OrderBy(row => int.Parse(row[Column(header, "repetition_index")], CultureInfo.InvariantCulture))
+                .Select(row => row[Column(header, "status")]));
+        var summary = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "cancel", "summary.csv"));
+        Xunit.Assert.Equal("Canceled", Xunit.Assert.Single(summary.Skip(1))[Column(summary[0], "status")]);
 
-    /// <summary>
-    /// 验证执行开始前已经取消时，Experiment 和所有 run 都保持 NotStarted。
-    /// </summary>
-    [Xunit.Fact]
-    public async Task RunAsyncReturnsNotStartedWhenAlreadyCanceled()
-    {
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
-        var experimentCase = CreateRecordingCase(
-            "not-started",
-            5,
+        using var preCanceled = new CancellationTokenSource();
+        preCanceled.Cancel();
+        var factoryCalls = 0;
+        var notStarted = new ExperimentCase<object>(
+            "pre-canceled",
+            new object(),
             2,
-            new ConcurrentQueue<string>(),
-            new ConcurrentBag<SeedValueOptimizer>());
+            (_, _) =>
+            {
+                Interlocked.Increment(ref factoryCalls);
+                return CreateSetup();
+            });
+        await ExperimentRunner.RunAsync(
+            new ExperimentDefinition([notStarted]),
+            CreateOptions(output.Path, "pre-canceled", [4, 5]),
+            preCanceled.Token);
+        Xunit.Assert.Equal(0, factoryCalls);
+        var preCanceledRuns = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "pre-canceled", "runs.csv"));
+        Xunit.Assert.All(preCanceledRuns.Skip(1), row => Xunit.Assert.Equal("NotStarted", row[Column(preCanceledRuns[0], "status")]));
+    }
 
-        var result = await ExperimentRunner.RunAsync(
+    [Xunit.Fact]
+    public async Task RunAsyncCompletesFactoryCooperativeCancellationAsNotStartedRuns()
+    {
+        using var output = new ExperimentTemporaryDirectory();
+        using var cancellation = new CancellationTokenSource();
+        var experimentCase = new ExperimentCase<CancellationTokenSource>(
+            "factory-cancel",
+            cancellation,
+            repetitions: 2,
+            static (source, _) =>
+            {
+                source.Cancel();
+                throw new OperationCanceledException(source.Token);
+            });
+
+        await ExperimentRunner.RunAsync(
             new ExperimentDefinition([experimentCase]),
-            cancellationToken: cancellation.Token);
+            CreateOptions(output.Path, "factory-cancel", [1, 2]),
+            cancellation.Token);
 
-        Xunit.Assert.Equal(ExperimentExecutionStatus.NotStarted, result.Status);
-        Xunit.Assert.All(
-            result.Cases[0].Runs,
-            static run => Xunit.Assert.Equal(ExperimentExecutionStatus.NotStarted, run.Status));
+        var rows = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "factory-cancel", "runs.csv"));
+        Xunit.Assert.All(rows.Skip(1), row => Xunit.Assert.Equal("NotStarted", row[Column(rows[0], "status")]));
+        var summary = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "factory-cancel", "summary.csv"));
+        Xunit.Assert.Equal("Canceled", Xunit.Assert.Single(summary.Skip(1))[Column(summary[0], "status")]);
+    }
+
+    [Xunit.Fact]
+    public async Task RunAsyncUsesFeasibleObjectiveSamplesAndWritesOnlySelectedMetric()
+    {
+        using var output = new ExperimentTemporaryDirectory();
+        var experimentCase = new ExperimentCase<ulong[]>(
+            "mixed",
+            [1, 2],
+            repetitions: 2,
+            static (seeds, context) => new ExperimentGroupSetup(
+                new ContinuousProblem(
+                    1,
+                    new FirstCoordinateObjective(),
+                    CandidateRepairs.DoNothing,
+                    constraints: context.Seeds[0] == 2 ? [new FixedViolationConstraint(1)] : null),
+                new SeedPositionOptimizer(),
+                StopImmediately()),
+            caseMaxConcurrency: 2);
+        var options = new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, output.Path)
+        {
+            BatchId = "mixed",
+            SummaryMetrics = ExperimentSummaryMetrics.ObjectiveSampleCount
+                | ExperimentSummaryMetrics.ObjectiveStandardDeviation
+                | ExperimentSummaryMetrics.IterationsStandardDeviation
+                | ExperimentSummaryMetrics.EvaluationsStandardDeviation
+                | ExperimentSummaryMetrics.DurationStandardDeviation,
+            SavePosition = false,
+            SaveTrace = false,
+        })
+        {
+            GlobalMaxConcurrency = 1,
+            Seeds = [1, 2],
+        };
+
+        await ExperimentRunner.RunAsync(new ExperimentDefinition([experimentCase]), options, Xunit.TestContext.Current.CancellationToken);
+
+        var summary = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "mixed", "summary.csv"));
+        var header = summary[0];
+        var row = Xunit.Assert.Single(summary.Skip(1));
         Xunit.Assert.Equal(
-            [0, 0, 0, 1, 1],
-            result.Cases[0].Runs.Select(static run => run.GroupIndex));
-    }
+            [
+                "objective_sample_count",
+                "objective_standard_deviation",
+                "iterations_standard_deviation",
+                "evaluations_standard_deviation",
+                "duration_standard_deviation_ms",
+            ],
+            header.Skip(header.Length - 5));
+        Xunit.Assert.Equal("1", row[^5]);
+        Xunit.Assert.Equal("", row[^4]);
+        Xunit.Assert.Equal("0", row[^3]);
+        Xunit.Assert.Equal("0", row[^2]);
+        Xunit.Assert.NotEqual("", row[^1]);
 
-    /// <summary>
-    /// 验证基本统计只使用成功 run，并采用样本标准差。
-    /// </summary>
-    [Xunit.Fact]
-    public async Task RunAsyncCalculatesBasicSampleStatistics()
-    {
-        var experimentCase = CreateRecordingCase(
-            "statistics",
-            3,
-            1,
-            new ConcurrentQueue<string>(),
-            new ConcurrentBag<SeedValueOptimizer>());
-
-        var result = await ExperimentRunner.RunAsync(
-            new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { Seeds = [1, 2, 3] },
+        var standardDeviationOnly = new ExperimentCase<object>("single-std", new object(), 1, static (_, _) => CreateSetup());
+        var onlyStdOptions = new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, output.Path)
+        {
+            BatchId = "only-std",
+            SummaryMetrics = ExperimentSummaryMetrics.ObjectiveStandardDeviation
+                | ExperimentSummaryMetrics.IterationsStandardDeviation
+                | ExperimentSummaryMetrics.EvaluationsStandardDeviation
+                | ExperimentSummaryMetrics.DurationStandardDeviation,
+            SavePosition = false,
+            SaveTrace = false,
+        });
+        await ExperimentRunner.RunAsync(
+            new ExperimentDefinition([standardDeviationOnly]),
+            onlyStdOptions,
             Xunit.TestContext.Current.CancellationToken);
-
-        var statistics = result.Cases[0].Statistics;
-        Xunit.Assert.Equal(2, statistics.BestObjective!.Mean);
-        Xunit.Assert.Equal(2, statistics.BestObjective.Median);
-        Xunit.Assert.Equal(1, statistics.BestObjective.Minimum);
-        Xunit.Assert.Equal(3, statistics.BestObjective.Maximum);
-        Xunit.Assert.Equal(1, statistics.BestObjective.StandardDeviation);
-        Xunit.Assert.Equal(0, statistics.Iterations!.StandardDeviation);
-        Xunit.Assert.Equal(0, statistics.Evaluations!.StandardDeviation);
-    }
-
-    /// <summary>
-    /// 验证单个成功样本的标准差为零，且复制出的最佳位置不能修改内部二维矩阵。
-    /// </summary>
-    [Xunit.Fact]
-    public async Task RunAsyncKeepsSingleResultStorageReadOnly()
-    {
-        var experimentCase = CreateRecordingCase(
-            "single-result",
-            1,
-            1,
-            new ConcurrentQueue<string>(),
-            new ConcurrentBag<SeedValueOptimizer>());
-
-        var result = await ExperimentRunner.RunAsync(
-            new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { Seeds = [17] },
-            Xunit.TestContext.Current.CancellationToken);
-
-        var caseResult = Xunit.Assert.Single(result.Cases);
-        var positions = Xunit.Assert.IsType<BestPositionMatrix>(caseResult.BestPositions);
-        Span<double> copy = stackalloc double[1];
-        positions.CopyPositionTo(0, copy);
-        copy[0] = -1;
-
-        Xunit.Assert.Equal(17, positions[0, 0]);
-        Xunit.Assert.Equal(0, caseResult.Statistics.BestObjective!.StandardDeviation);
-    }
-
-    [Xunit.Fact]
-    public async Task RunAsyncUsesNullForStatisticsUndefinedByOppositeInfinities()
-    {
-        var statistics = await RunValueStatisticsAsync([double.NegativeInfinity, double.PositiveInfinity]);
-
-        Xunit.Assert.Null(statistics.Mean);
-        Xunit.Assert.Null(statistics.Median);
-        Xunit.Assert.Equal(double.NegativeInfinity, statistics.Minimum);
-        Xunit.Assert.Equal(double.PositiveInfinity, statistics.Maximum);
-        Xunit.Assert.Null(statistics.StandardDeviation);
-    }
-
-    [Xunit.Theory]
-    [Xunit.InlineData(1.0, double.PositiveInfinity, double.PositiveInfinity)]
-    [Xunit.InlineData(double.NegativeInfinity, 1.0, double.NegativeInfinity)]
-    public async Task RunAsyncPreservesOneSidedInfinityInMeanAndMedian(
-        double first,
-        double second,
-        double expected)
-    {
-        var statistics = await RunValueStatisticsAsync([first, second]);
-
-        Xunit.Assert.Equal(expected, statistics.Mean);
-        Xunit.Assert.Equal(expected, statistics.Median);
-        Xunit.Assert.Null(statistics.StandardDeviation);
-    }
-
-    [Xunit.Fact]
-    public async Task RunAsyncKeepsSingleInfiniteSampleDefined()
-    {
-        var statistics = await RunValueStatisticsAsync([double.PositiveInfinity]);
-
-        Xunit.Assert.Equal(double.PositiveInfinity, statistics.Mean);
-        Xunit.Assert.Equal(double.PositiveInfinity, statistics.Median);
-        Xunit.Assert.Equal(0, statistics.StandardDeviation);
-    }
-
-    [Xunit.Fact]
-    public async Task RunAsyncAvoidsIntermediateOverflowForFiniteSamples()
-    {
-        var sameExtreme = await RunValueStatisticsAsync([double.MaxValue, double.MaxValue]);
-        var oppositeExtremes = await RunValueStatisticsAsync([-double.MaxValue, double.MaxValue]);
-
-        Xunit.Assert.Equal(double.MaxValue, sameExtreme.Mean);
-        Xunit.Assert.Equal(double.MaxValue, sameExtreme.Median);
-        Xunit.Assert.Equal(0, sameExtreme.StandardDeviation);
-
-        Xunit.Assert.Equal(0, oppositeExtremes.Mean);
-        Xunit.Assert.Equal(0, oppositeExtremes.Median);
-        Xunit.Assert.Equal(double.PositiveInfinity, oppositeExtremes.StandardDeviation);
-    }
-
-    /// <summary>
-    /// 验证自动派生的共享 seed 不受不同 Case 的 Group 拆分方式影响。
-    /// </summary>
-    [Xunit.Fact]
-    public async Task RunAsyncKeepsDerivedSeedsStableAcrossGroupLayouts()
-    {
-        var firstCase = CreateRecordingCase(
-            "sequential",
-            4,
-            1,
-            new ConcurrentQueue<string>(),
-            new ConcurrentBag<SeedValueOptimizer>());
-        var secondCase = CreateRecordingCase(
-            "parallel",
-            4,
-            4,
-            new ConcurrentQueue<string>(),
-            new ConcurrentBag<SeedValueOptimizer>());
-
-        var result = await ExperimentRunner.RunAsync(
-            new ExperimentDefinition([firstCase, secondCase]),
-            new ExperimentExecutionOptions { BaseSeed = 1234, GlobalMaxConcurrency = 2 },
-            Xunit.TestContext.Current.CancellationToken);
-
-        Xunit.Assert.Equal(4, result.Seeds.Distinct().Count());
+        var onlyStd = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "only-std", "summary.csv"));
         Xunit.Assert.Equal(
-            result.Cases[0].Runs.Select(static run => run.Seed),
-            result.Cases[1].Runs.Select(static run => run.Seed));
+            [
+                "objective_standard_deviation",
+                "iterations_standard_deviation",
+                "evaluations_standard_deviation",
+                "duration_standard_deviation_ms",
+            ],
+            onlyStd[0].Skip(onlyStd[0].Length - 4));
+        Xunit.Assert.All(Xunit.Assert.Single(onlyStd.Skip(1)).TakeLast(4), static value => Xunit.Assert.Equal("", value));
     }
 
-    /// <summary>
-    /// 验证自动 seed 派生使用已批准的 unchecked 64 位模加法。
-    /// </summary>
     [Xunit.Fact]
-    public async Task RunAsyncDerivesSeedsWithUnsignedWraparound()
+    public async Task RunAsyncPropagatesSaveFailureEvenWhenCallerCancellationIsRequested()
     {
-        var experimentCase = CreateRecordingCase(
-            "wrap",
-            3,
+        using var output = new ExperimentTemporaryDirectory();
+        using var cancellation = new CancellationTokenSource();
+        var experimentCase = new ExperimentCase<SaveFailureConfiguration>(
+            "save-failure",
+            new SaveFailureConfiguration(cancellation, System.IO.Path.Combine(output.Path, "save-failure")),
             1,
-            new ConcurrentQueue<string>(),
-            new ConcurrentBag<SeedValueOptimizer>());
+            static (configuration, _) =>
+            {
+                File.WriteAllText(System.IO.Path.Combine(configuration.BatchPath, "traces"), "block trace directory");
+                return new ExperimentGroupSetup(
+                    CreateProblem(),
+                    new CancelWhenPositionReadOptimizer(configuration.Cancellation),
+                    new OptimizationRunOptions(StoppingConditions.MaxIterations(1))
+                    {
+                        Trace = new OptimizationTraceOptions(OptimizationTraceMode.EveryIteration),
+                    });
+            });
 
-        var result = await ExperimentRunner.RunAsync(
+        var exception = await Xunit.Assert.ThrowsAnyAsync<IOException>(() => ExperimentRunner.RunAsync(
             new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { BaseSeed = ulong.MaxValue - 1 },
-            Xunit.TestContext.Current.CancellationToken);
+            new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, output.Path)
+            {
+                BatchId = "save-failure",
+                SummaryMetrics = ExperimentSummaryMetrics.None,
+                SavePosition = false,
+            })
+            {
+                GlobalMaxConcurrency = 1,
+                Seeds = [1],
+            },
+            cancellation.Token));
 
-        Xunit.Assert.Equal([ulong.MaxValue - 1, ulong.MaxValue, 0UL], result.Seeds);
+        Xunit.Assert.True(cancellation.IsCancellationRequested);
     }
 
-    /// <summary>
-    /// 验证显式 seed 列表必须覆盖最大的 Case 重复次数。
-    /// </summary>
     [Xunit.Fact]
-    public async Task RunAsyncRejectsAnInsufficientSeedList()
+    public async Task RunAsyncSaveFaultCancelsPeerWithLoopTokenWithoutCancellationTailRows()
     {
-        var experimentCase = CreateRecordingCase(
-            "seeds",
-            3,
-            1,
-            new ConcurrentQueue<string>(),
-            new ConcurrentBag<SeedValueOptimizer>());
+        using var output = new ExperimentTemporaryDirectory();
+        using var peerEnteredSolve = new ManualResetEventSlim();
+        using var callerCancellation = new CancellationTokenSource();
+        var peerObservedLoopCancellation = false;
+        var experimentCase = new ExperimentCase<SaveFaultPeerConfiguration>(
+            "save-fault-peer",
+            new SaveFaultPeerConfiguration(output.Path, peerEnteredSolve, () => peerObservedLoopCancellation = true),
+            repetitions: 2,
+            static (configuration, group) =>
+            {
+                if (group.GroupIndex == 0)
+                {
+                    return new ExperimentGroupSetup(
+                        CreateProblem(),
+                        new WaitForLoopCancellationOptimizer(configuration.PeerEnteredSolve, configuration.MarkLoopCancellationObserved),
+                        new OptimizationRunOptions(StoppingConditions.MaxIterations(1)));
+                }
 
-        await Xunit.Assert.ThrowsAsync<ArgumentException>(
-            () => ExperimentRunner.RunAsync(
-                new ExperimentDefinition([experimentCase]),
-                new ExperimentExecutionOptions { Seeds = [1, 2] },
-                Xunit.TestContext.Current.CancellationToken));
+                if (!configuration.PeerEnteredSolve.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    throw new TimeoutException("The peer Group did not enter synchronous optimization.");
+                }
+
+                var batchPath = System.IO.Path.Combine(configuration.OutputRoot, "save-fault-peer");
+                File.WriteAllText(System.IO.Path.Combine(batchPath, "traces"), "block trace directory");
+                return new ExperimentGroupSetup(
+                    CreateProblem(),
+                    new SeedPositionOptimizer(),
+                    new OptimizationRunOptions(StoppingConditions.MaxIterations(1))
+                    {
+                        Trace = new OptimizationTraceOptions(OptimizationTraceMode.EveryIteration),
+                    });
+            },
+            caseMaxConcurrency: 2);
+
+        var exception = await Xunit.Assert.ThrowsAnyAsync<IOException>(() => ExperimentRunner.RunAsync(
+            new ExperimentDefinition([experimentCase]),
+            new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, output.Path)
+            {
+                BatchId = "save-fault-peer",
+                SummaryMetrics = ExperimentSummaryMetrics.None,
+                SavePosition = false,
+                SaveTrace = true,
+            })
+            {
+                GlobalMaxConcurrency = 2,
+                Seeds = [1, 2],
+            },
+            callerCancellation.Token));
+
+        Xunit.Assert.NotNull(exception);
+        Xunit.Assert.True(peerObservedLoopCancellation);
+        Xunit.Assert.False(callerCancellation.IsCancellationRequested);
+        var rows = ExperimentCsvTestSupport.ReadCsv(System.IO.Path.Combine(output.Path, "save-fault-peer", "runs.csv"));
+        Xunit.Assert.Single(rows);
     }
 
-    /// <summary>
-    /// 验证 RunGroup 数量不能超过 Repetition 数量。
-    /// </summary>
     [Xunit.Fact]
-    public void CaseRejectsTooManyRunGroups()
+    public void CaseRejectsConcurrencyAboveRepetitionCount()
     {
-        Xunit.Assert.Throws<ArgumentOutOfRangeException>(
-            () => new ExperimentCase<object>(
-                "invalid",
-                new object(),
-                repetitions: 1,
-                static (_, _) => new ExperimentGroupSetup(CreateProblem(), new SeedValueOptimizer(), StopImmediately()),
-                runGroupCount: 2));
+        Xunit.Assert.Throws<ArgumentOutOfRangeException>(() => new ExperimentCase<object>(
+            "invalid",
+            new object(),
+            repetitions: 1,
+            static (_, _) => CreateSetup(),
+            caseMaxConcurrency: 2));
     }
 
     private static ExperimentCase<RecordingCaseConfiguration> CreateRecordingCase(
         string id,
         int repetitions,
-        int runGroupCount,
-        ConcurrentQueue<string> creationOrder,
-        ConcurrentBag<SeedValueOptimizer> optimizers)
+        int caseMaxConcurrency,
+        ConcurrentQueue<string> factoryCalls,
+        ConcurrentBag<SeedPositionOptimizer> optimizers)
     {
-        var configuration = new RecordingCaseConfiguration(creationOrder, optimizers);
         return new ExperimentCase<RecordingCaseConfiguration>(
             id,
-            configuration,
+            new RecordingCaseConfiguration(factoryCalls, optimizers),
             repetitions,
-            static (config, context) =>
+            static (configuration, context) =>
             {
-                config.CreationOrder.Enqueue(
-                    $"{context.CaseId}:{context.GroupIndex}:{string.Join(',', context.RepetitionIndices)}");
-                var optimizer = new SeedValueOptimizer();
-                config.Optimizers.Add(optimizer);
+                configuration.FactoryCalls.Enqueue(
+                    $"{context.CaseId}:{context.GroupIndex}:{string.Join(',', Enumerable.Range(context.FirstRepetition, context.RepetitionCount))}");
+                var optimizer = new SeedPositionOptimizer();
+                configuration.Optimizers.Add(optimizer);
                 return new ExperimentGroupSetup(CreateProblem(), optimizer, StopImmediately());
             },
-            runGroupCount);
+            caseMaxConcurrency);
     }
 
-    private static ContinuousProblem CreateProblem()
+    private static ExperimentExecutionOptions CreateOptions(
+        string root,
+        string batchId,
+        IReadOnlyList<ulong> seeds,
+        int globalConcurrency = 1)
     {
-        return new ContinuousProblem(1, new FirstCoordinateObjective(), CandidateRepairs.DoNothing);
+        return new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, root)
+        {
+            BatchId = batchId,
+            SummaryMetrics = ExperimentSummaryMetrics.None,
+            SavePosition = false,
+            SaveTrace = false,
+        })
+        {
+            GlobalMaxConcurrency = globalConcurrency,
+            Seeds = seeds,
+        };
     }
 
-    private static async Task<NumericStatistics> RunValueStatisticsAsync(double[] values)
-    {
-        var experimentCase = new ExperimentCase<double[]>(
-            "special-values",
-            values,
-            values.Length,
-            static (configuration, _) => new ExperimentGroupSetup(
-                CreateProblem(),
-                new SequenceValueOptimizer(configuration),
-                StopImmediately()),
-            runGroupCount: 1);
-        var result = await ExperimentRunner.RunAsync(
-            new ExperimentDefinition([experimentCase]),
-            new ExperimentExecutionOptions { Seeds = Enumerable.Range(1, values.Length).Select(static value => (ulong)value).ToArray() },
-            Xunit.TestContext.Current.CancellationToken);
+    private static int Column(string[] header, string name) => Array.IndexOf(header, name);
 
-        return result.Cases[0].Statistics.BestObjective!;
-    }
+    private static ContinuousProblem CreateProblem() =>
+        new(1, new FirstCoordinateObjective(), CandidateRepairs.DoNothing);
 
-    private static OptimizationRunOptions StopImmediately()
-    {
-        return new OptimizationRunOptions(StoppingConditions.MaxIterations(0));
-    }
+    private static ExperimentGroupSetup CreateSetup() =>
+        new(CreateProblem(), new SeedPositionOptimizer(), StopImmediately());
+
+    private static OptimizationRunOptions StopImmediately() =>
+        new(StoppingConditions.MaxIterations(0));
+
+    private static OptimizationRunOptions StopAfterOneIteration() =>
+        new(StoppingConditions.MaxIterations(1));
 
     private sealed record RecordingCaseConfiguration(
-        ConcurrentQueue<string> CreationOrder,
-        ConcurrentBag<SeedValueOptimizer> Optimizers);
+        ConcurrentQueue<string> FactoryCalls,
+        ConcurrentBag<SeedPositionOptimizer> Optimizers);
 
-    /// <summary>
-    /// 返回第一个位置分量，便于按 seed 构造可验证结果。
-    /// </summary>
+    private sealed record SaveFailureConfiguration(CancellationTokenSource Cancellation, string BatchPath);
+
+    private sealed record SaveFaultPeerConfiguration(
+        string OutputRoot,
+        ManualResetEventSlim PeerEnteredSolve,
+        Action MarkLoopCancellationObserved);
+
     private sealed class FirstCoordinateObjective : IObjectiveFunction
     {
         public double Evaluate(ReadOnlySpan<double> position) => position[0];
     }
 
-    /// <summary>
-    /// 每次 Reset 将 seed 写入同一位置数组，用于验证复用和 seed 对齐。
-    /// </summary>
-    private sealed class SeedValueOptimizer : IOptimizer
+    private sealed class SeedPositionOptimizer : IOptimizer
     {
         private readonly double[] _position = new double[1];
 
@@ -478,29 +477,6 @@ public sealed class ExperimentRunnerTests
         }
     }
 
-    private sealed class SequenceValueOptimizer(double[] values) : IOptimizer
-    {
-        private readonly double[] _position = new double[1];
-        private int _nextValue;
-
-        public ReadOnlySpan<double> BestPosition => _position;
-
-        public Evaluation BestEvaluation { get; private set; }
-
-        public void ResetForRun(OptimizationRunContext context)
-        {
-            _position[0] = values[_nextValue++];
-            BestEvaluation = context.Evaluate(_position);
-        }
-
-        public void Advance()
-        {
-        }
-    }
-
-    /// <summary>
-    /// 在 Reset 临界区记录同时运行的 Group 数量。
-    /// </summary>
     private sealed class ProbedOptimizer(ConcurrencyProbe probe) : IOptimizer
     {
         private readonly double[] _position = new double[1];
@@ -527,9 +503,6 @@ public sealed class ExperimentRunnerTests
         }
     }
 
-    /// <summary>
-    /// 让首次创建的 Optimizer 在 Advance 中失败，重建实例正常完成。
-    /// </summary>
     private sealed class AdvanceFailureOptimizer(bool shouldFail) : IOptimizer
     {
         private readonly double[] _position = new double[1];
@@ -557,13 +530,34 @@ public sealed class ExperimentRunnerTests
         }
     }
 
-    /// <summary>
-    /// 在第二次 Reset 时请求取消，用于构造部分结果。
-    /// </summary>
-    private sealed class CancelOnSecondResetOptimizer(CancellationTokenSource cancellation) : IOptimizer
+    private sealed class CancelWhenPositionReadOptimizer(CancellationTokenSource cancellation) : IOptimizer
     {
-        private readonly double[] _position = new double[1];
-        private int _resetCount;
+        private readonly double[] _position = [1];
+
+        public ReadOnlySpan<double> BestPosition
+        {
+            get
+            {
+                cancellation.Cancel();
+                return _position;
+            }
+        }
+
+        public Evaluation BestEvaluation { get; private set; }
+
+        public void ResetForRun(OptimizationRunContext context) => BestEvaluation = context.Evaluate(_position);
+
+        public void Advance()
+        {
+        }
+    }
+
+    private sealed class WaitForLoopCancellationOptimizer(
+        ManualResetEventSlim enteredSolve,
+        Action markLoopCancellationObserved) : IOptimizer
+    {
+        private readonly double[] _position = [1];
+        private CancellationToken _loopToken;
 
         public ReadOnlySpan<double> BestPosition => _position;
 
@@ -571,24 +565,56 @@ public sealed class ExperimentRunnerTests
 
         public void ResetForRun(OptimizationRunContext context)
         {
-            _resetCount++;
-            if (_resetCount == 2)
-            {
-                cancellation.Cancel();
-            }
-
-            _position[0] = context.Seed;
+            _loopToken = context.CancellationToken;
             BestEvaluation = context.Evaluate(_position);
         }
 
         public void Advance()
         {
+            enteredSolve.Set();
+            if (!_loopToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)))
+            {
+                throw new TimeoutException("The peer Group did not observe loop cancellation.");
+            }
+
+            markLoopCancellationObserved();
+            throw new OperationCanceledException(_loopToken);
         }
     }
 
-    /// <summary>
-    /// 使用短暂屏障验证两个 Group 能够同时进入算法代码。
-    /// </summary>
+    private sealed class CancelOnSecondAdvanceOptimizer(CancellationTokenSource cancellation) : IOptimizer
+    {
+        private readonly double[] _position = [1];
+        private OptimizationRunContext? _context;
+        private int _advanceCount;
+
+        public ReadOnlySpan<double> BestPosition => _position;
+
+        public Evaluation BestEvaluation { get; private set; }
+
+        public void ResetForRun(OptimizationRunContext context)
+        {
+            _context = context;
+            BestEvaluation = context.Evaluate(_position);
+        }
+
+        public void Advance()
+        {
+            if (++_advanceCount == 2)
+            {
+                cancellation.Cancel();
+                return;
+            }
+
+            BestEvaluation = _context!.Evaluate(_position);
+        }
+    }
+
+    private sealed class FixedViolationConstraint(double violation) : IConstraint
+    {
+        public double EvaluateViolation(ReadOnlySpan<double> position) => violation;
+    }
+
     private sealed class ConcurrencyProbe(int requiredConcurrency) : IDisposable
     {
         private readonly ManualResetEventSlim _requiredConcurrencyReached = new(false);
@@ -612,15 +638,9 @@ public sealed class ExperimentRunnerTests
             }
         }
 
-        public void Exit()
-        {
-            Interlocked.Decrement(ref _active);
-        }
+        public void Exit() => Interlocked.Decrement(ref _active);
 
-        public void Dispose()
-        {
-            _requiredConcurrencyReached.Dispose();
-        }
+        public void Dispose() => _requiredConcurrencyReached.Dispose();
 
         private void UpdateMaximum(int value)
         {

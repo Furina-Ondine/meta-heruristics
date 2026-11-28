@@ -15,7 +15,7 @@
 - [ExperimentStatistics.cs](../../../src/Metaheuristics.Experiments/Results/ExperimentStatistics.cs) 包含公开统计容器和内部 ExperimentStatisticsCalculator。Create 接收完整的 ExperimentRunResult 集合，筛选全部成功 run，再从各 run 的 Summary 提取目标值、迭代数、评价次数和耗时；目前目标值没有按最终可行性筛选。
 - NumericStatistics.StandardDeviation 使用 double?，但单样本分支返回零。DurationStatistics.StandardDeviation 及构造参数使用非空 TimeSpan，CreateDuration 经 RequireDefined 强制取得数值标准差后转换为耗时。
 - CreateNumeric 对样本排序；均值和标准差使用缩放及补偿求和，Infinity 显式分类。FromTicks 以 MidpointRounding.AwayFromZero 舍入到 tick。无成功 run 时，Case 各项指标统计为 null。
-- [ExperimentRunner](../../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs) 返回完整实验结果；[ExperimentResults.cs](../../../src/Metaheuristics.Experiments/Results/ExperimentResults.cs) 保存 run、Case 和批次结果。[ExperimentRunnerTests](../../../tests/Metaheuristics.Tests/Experiments/ExperimentRunnerTests.cs) 通过返回对象检查有限值、Infinity 和基本样本统计。
+- [ExperimentRunner](../../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs) 返回完整实验结果；基线的 `Results/ExperimentResults.cs` 保存 run、Case 和批次结果。[ExperimentRunnerTests](../../../tests/Metaheuristics.Tests/Experiments/ExperimentRunnerTests.cs) 通过返回对象检查有限值、Infinity 和基本样本统计。
 - 当前没有 CSV 输出模块、文件集成测试或独立的标量统计测试入口。[实验教程](../../../examples/Metaheuristics.ExperimentTutorial/Program.cs) 消费内存结果。
 - 当前单样本标准差为零，耗时转换无法保留未定义值。样本及输出的交接由 [SPEC-0016 Plan](../SPEC-0016-experiment-csv-results/plan.md) 定义。
 

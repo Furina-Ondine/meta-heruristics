@@ -1,208 +1,101 @@
+using System.Numerics;
+using Anastasya.Metaheuristics.Experiments.Configuration;
+
 namespace Anastasya.Metaheuristics.Experiments.Results;
 
-/// <summary>
-/// 提供一组数值样本的基本描述统计。
-/// </summary>
-public sealed class NumericStatistics
+// 取出公开枚举的一组六位后，按组内列序使用同一套选择规则。
+[Flags]
+internal enum MetricSelection
 {
-    internal NumericStatistics(double? mean, double? median, double minimum, double maximum, double? standardDeviation)
-    {
-        Mean = mean;
-        Median = median;
-        Minimum = minimum;
-        Maximum = maximum;
-        StandardDeviation = standardDeviation;
-    }
-
-    /// <summary>获取算术平均值；样本同时包含正负 Infinity 时为 <see langword="null"/>。</summary>
-    public double? Mean { get; }
-
-    /// <summary>获取中位数；偶数样本的两个中间值为相反 Infinity 时为 <see langword="null"/>。</summary>
-    public double? Median { get; }
-
-    /// <summary>获取最小值。</summary>
-    public double Minimum { get; }
-
-    /// <summary>获取最大值。</summary>
-    public double Maximum { get; }
-
-    /// <summary>获取以 <c>n - 1</c> 为分母的样本标准差；单样本时为零，多样本包含 Infinity 时为 <see langword="null"/>。</summary>
-    public double? StandardDeviation { get; }
+    None = 0,
+    SampleCount = 1 << 0,
+    Minimum = 1 << 1,
+    Maximum = 1 << 2,
+    Mean = 1 << 3,
+    Median = 1 << 4,
+    StandardDeviation = 1 << 5,
+    Numeric = Minimum | Maximum | Mean | Median | StandardDeviation,
+    All = SampleCount | Numeric,
 }
 
-/// <summary>
-/// 提供一组持续时间样本的基本描述统计。
-/// </summary>
-public sealed class DurationStatistics
+internal static class MetricSelectionExtensions
 {
-    internal DurationStatistics(
-        TimeSpan mean,
-        TimeSpan median,
-        TimeSpan minimum,
-        TimeSpan maximum,
-        TimeSpan standardDeviation)
+    public static MetricSelection ForMetricGroup(
+        this ExperimentSummaryMetrics metrics,
+        ExperimentSummaryMetrics groupStart)
     {
-        Mean = mean;
-        Median = median;
-        Minimum = minimum;
-        Maximum = maximum;
-        StandardDeviation = standardDeviation;
+        var shift = BitOperations.TrailingZeroCount((ulong)groupStart);
+        return (MetricSelection)((ulong)metrics >> shift) & MetricSelection.All;
     }
-
-    /// <summary>获取平均持续时间。</summary>
-    public TimeSpan Mean { get; }
-
-    /// <summary>获取持续时间中位数。</summary>
-    public TimeSpan Median { get; }
-
-    /// <summary>获取最短持续时间。</summary>
-    public TimeSpan Minimum { get; }
-
-    /// <summary>获取最长持续时间。</summary>
-    public TimeSpan Maximum { get; }
-
-    /// <summary>获取持续时间的样本标准差；单样本时为零。</summary>
-    public TimeSpan StandardDeviation { get; }
 }
 
-/// <summary>
-/// 汇总 Case 或 Experiment 中各执行状态的 run 数量。
-/// </summary>
-public sealed class ExperimentRunCounts
-{
-    internal ExperimentRunCounts(int succeeded, int failed, int canceled, int notStarted)
-    {
-        Succeeded = succeeded;
-        Failed = failed;
-        Canceled = canceled;
-        NotStarted = notStarted;
-    }
+internal readonly record struct MetricStatistics<T>(
+    T? Minimum,
+    T? Maximum,
+    T? Mean,
+    T? Median,
+    T? StandardDeviation)
+    where T : struct;
 
-    /// <summary>获取计划的 run 总数。</summary>
-    public int Total => checked(Succeeded + Failed + Canceled + NotStarted);
-
-    /// <summary>获取成功数量。</summary>
-    public int Succeeded { get; }
-
-    /// <summary>获取失败数量。</summary>
-    public int Failed { get; }
-
-    /// <summary>获取运行中被取消的数量。</summary>
-    public int Canceled { get; }
-
-    /// <summary>获取取消发生时尚未开始的数量。</summary>
-    public int NotStarted { get; }
-}
-
-/// <summary>
-/// 提供一个 Case 中成功运行的指标统计和全部状态计数。
-/// </summary>
-public sealed class ExperimentStatistics
-{
-    internal ExperimentStatistics(
-        ExperimentRunCounts counts,
-        NumericStatistics? bestObjective,
-        NumericStatistics? iterations,
-        NumericStatistics? evaluations,
-        DurationStatistics? duration)
-    {
-        Counts = counts;
-        BestObjective = bestObjective;
-        Iterations = iterations;
-        Evaluations = evaluations;
-        Duration = duration;
-    }
-
-    /// <summary>获取各执行状态的 run 数量。</summary>
-    public ExperimentRunCounts Counts { get; }
-
-    /// <summary>获取成功 run 的最佳目标值统计；没有成功 run 时为 <see langword="null"/>。</summary>
-    public NumericStatistics? BestObjective { get; }
-
-    /// <summary>获取成功 run 的迭代次数统计；没有成功 run 时为 <see langword="null"/>。</summary>
-    public NumericStatistics? Iterations { get; }
-
-    /// <summary>获取成功 run 的评估次数统计；没有成功 run 时为 <see langword="null"/>。</summary>
-    public NumericStatistics? Evaluations { get; }
-
-    /// <summary>获取成功 run 的持续时间统计；没有成功 run 时为 <see langword="null"/>。</summary>
-    public DurationStatistics? Duration { get; }
-}
+internal sealed record CaseStatistics(
+    MetricStatistics<double> Objective,
+    MetricStatistics<double> Iterations,
+    MetricStatistics<double> Evaluations,
+    MetricStatistics<TimeSpan> Duration);
 
 internal static class ExperimentStatisticsCalculator
 {
-    public static ExperimentStatistics Create(IReadOnlyList<ExperimentRunResult> runs)
+    public static MetricStatistics<double> CreateNumeric(List<double>? samples, MetricSelection selection)
     {
-        var succeeded = runs.Where(static run => run.Status == ExperimentExecutionStatus.Succeeded).ToArray();
-        var counts = CreateCounts(runs);
-        if (succeeded.Length == 0)
+        if (samples is not { Count: > 0 })
         {
-            return new ExperimentStatistics(counts, null, null, null, null);
+            return default;
         }
 
-        return new ExperimentStatistics(
-            counts,
-            CreateNumeric(succeeded.Select(static run => run.Summary!.BestEvaluation.Objective)),
-            CreateNumeric(succeeded.Select(static run => (double)run.Summary!.Iterations)),
-            CreateNumeric(succeeded.Select(static run => (double)run.Summary!.Evaluations)),
-            CreateDuration(succeeded.Select(static run => run.Summary!.Duration)));
+        // 复用 Case 已移交的列表，按既定排序顺序计算极值、中位数与补偿求和。
+        samples.Sort();
+        var minimum = samples[0];
+        var maximum = samples[^1];
+        var (mean, deviation) = MeanAndDeviation(samples, minimum, maximum, selection);
+        return new MetricStatistics<double>(
+            selection.HasFlag(MetricSelection.Minimum) ? minimum : null,
+            selection.HasFlag(MetricSelection.Maximum) ? maximum : null,
+            mean,
+            selection.HasFlag(MetricSelection.Median) ? Median(samples) : null,
+            deviation);
     }
 
-    public static ExperimentRunCounts CreateCounts(IEnumerable<ExperimentRunResult> runs)
+    public static MetricStatistics<TimeSpan> CreateDuration(List<double>? ticks, MetricSelection selection)
     {
-        var succeeded = 0;
-        var failed = 0;
-        var canceled = 0;
-        var notStarted = 0;
-        foreach (var run in runs)
-        {
-            switch (run.Status)
-            {
-                case ExperimentExecutionStatus.Succeeded:
-                    succeeded++;
-                    break;
-                case ExperimentExecutionStatus.Failed:
-                    failed++;
-                    break;
-                case ExperimentExecutionStatus.Canceled:
-                    canceled++;
-                    break;
-                case ExperimentExecutionStatus.NotStarted:
-                    notStarted++;
-                    break;
-                default:
-                    throw new InvalidOperationException("Unsupported experiment execution status.");
-            }
-        }
-
-        return new ExperimentRunCounts(succeeded, failed, canceled, notStarted);
-    }
-
-    private static NumericStatistics CreateNumeric(IEnumerable<double> source)
-    {
-        var values = source.ToArray();
-        Array.Sort(values);
-        var minimum = values[0];
-        var maximum = values[^1];
-        var mean = Mean(values, minimum, maximum);
-        var median = Median(values);
-        var standardDeviation = StandardDeviation(values, minimum, maximum, mean);
-        return new NumericStatistics(mean, median, minimum, maximum, standardDeviation);
-    }
-
-    private static DurationStatistics CreateDuration(IEnumerable<TimeSpan> source)
-    {
-        var ticks = source.Select(static duration => (double)duration.Ticks).ToArray();
-        var statistics = CreateNumeric(ticks);
-        return new DurationStatistics(
-            FromTicks(RequireDefined(statistics.Mean)),
-            FromTicks(RequireDefined(statistics.Median)),
+        // 先以 ticks 计算，再舍入到可表示的 TimeSpan，毫秒输出精度留给 CSV 层。
+        var statistics = CreateNumeric(ticks, selection);
+        return new MetricStatistics<TimeSpan>(
             FromTicks(statistics.Minimum),
             FromTicks(statistics.Maximum),
-            FromTicks(RequireDefined(statistics.StandardDeviation)));
+            FromTicks(statistics.Mean),
+            FromTicks(statistics.Median),
+            FromTicks(statistics.StandardDeviation));
     }
 
-    private static double? Mean(double[] sortedValues, double minimum, double maximum)
+    private static (double? Mean, double? Deviation) MeanAndDeviation(
+        List<double> sortedValues,
+        double minimum,
+        double maximum,
+        MetricSelection selection)
+    {
+        var needsMean = selection.HasFlag(MetricSelection.Mean);
+        var needsDeviation = selection.HasFlag(MetricSelection.StandardDeviation)
+            && sortedValues.Count > 1
+            && double.IsFinite(minimum)
+            && double.IsFinite(maximum);
+        // 有定义的标准差需要有限均值，即使调用方省略均值列。
+        var mean = needsMean || needsDeviation ? Mean(sortedValues, minimum, maximum) : null;
+        return (
+            needsMean ? mean : null,
+            needsDeviation ? StandardDeviation(sortedValues, minimum, maximum, mean!.Value) : null);
+    }
+
+    private static double? Mean(List<double> sortedValues, double minimum, double maximum)
     {
         if (double.IsNegativeInfinity(minimum))
         {
@@ -214,6 +107,7 @@ internal static class ExperimentStatisticsCalculator
             return double.PositiveInfinity;
         }
 
+        // 在缩放后的数值域补偿求和，避免有限样本的中间和溢出。
         var scale = Math.Max(Math.Abs(minimum), Math.Abs(maximum));
         if (scale == 0)
         {
@@ -230,14 +124,14 @@ internal static class ExperimentStatisticsCalculator
             sum = next;
         }
 
-        var normalizedMean = Math.Clamp(sum / sortedValues.Length, -1, 1);
+        var normalizedMean = Math.Clamp(sum / sortedValues.Count, -1, 1);
         return normalizedMean * scale;
     }
 
-    private static double? Median(double[] sortedValues)
+    private static double? Median(List<double> sortedValues)
     {
-        var middle = sortedValues.Length / 2;
-        if (sortedValues.Length % 2 != 0)
+        var middle = sortedValues.Count / 2;
+        if (sortedValues.Count % 2 != 0)
         {
             return sortedValues[middle];
         }
@@ -254,34 +148,25 @@ internal static class ExperimentStatisticsCalculator
             return double.PositiveInfinity;
         }
 
+        // 同号用差值求中点，异号分别减半，避免相加或相减的中间结果溢出。
         return Math.Sign(lower) == Math.Sign(upper)
             ? lower + ((upper - lower) / 2)
             : (lower / 2) + (upper / 2);
     }
 
-    private static double? StandardDeviation(
-        double[] sortedValues,
+    private static double StandardDeviation(
+        List<double> sortedValues,
         double minimum,
         double maximum,
-        double? mean)
+        double mean)
     {
-        if (sortedValues.Length == 1)
-        {
-            return 0;
-        }
-
-        if (double.IsInfinity(minimum) || double.IsInfinity(maximum))
-        {
-            return null;
-        }
-
         var scale = Math.Max(Math.Abs(minimum), Math.Abs(maximum));
         if (scale == 0)
         {
             return 0;
         }
 
-        var normalizedMean = mean!.Value / scale;
+        var normalizedMean = mean / scale;
         var squaredDeviationSum = 0.0;
         var compensation = 0.0;
         foreach (var value in sortedValues)
@@ -294,17 +179,14 @@ internal static class ExperimentStatisticsCalculator
             squaredDeviationSum = next;
         }
 
-        var normalizedDeviation = Math.Sqrt(squaredDeviationSum / (sortedValues.Length - 1));
+        var normalizedDeviation = Math.Sqrt(squaredDeviationSum / (sortedValues.Count - 1));
         return normalizedDeviation * scale;
     }
 
-    private static double RequireDefined(double? value)
+    private static TimeSpan? FromTicks(double? ticks)
     {
-        return value ?? throw new InvalidOperationException("Finite duration samples must produce defined statistics.");
-    }
-
-    private static TimeSpan FromTicks(double ticks)
-    {
-        return TimeSpan.FromTicks(checked((long)Math.Round(ticks, MidpointRounding.AwayFromZero)));
+        return ticks is double value
+            ? TimeSpan.FromTicks(checked((long)Math.Round(value, MidpointRounding.AwayFromZero)))
+            : null;
     }
 }

@@ -4,6 +4,8 @@
 
 Accepted
 
+当前数值域、显式 Infinity 分类和稳定统计计算仍遵循本记录。实验统计的样本筛选和 CSV 呈现由 [SPEC-0016](../specs/SPEC-0016-experiment-csv-results/spec.md) 定义，取代下文涉及的公开内存统计类型。单样本标准差由 [SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md) 定义。
+
 ## 背景
 
 Core 当前用“必须有限”同时约束目标值、约束违背量和目标停止阈值。这把不能可靠排序的 `NaN` 与具有明确顺序的正负 Infinity 混为一类。放宽单个构造器又会把 Infinity 传播到比较、约束汇总和 Experiment 统计，其中直接 IEEE 算术可能产生 `NaN`。

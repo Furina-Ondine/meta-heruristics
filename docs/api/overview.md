@@ -55,7 +55,7 @@ Problem + Optimizer + OptimizationRunOptions
 ```text
 ExperimentCase + ExperimentDefinition + ExperimentExecutionOptions
     → ExperimentRunner.RunAsync
-    → ExperimentResult
+    → 批次目录（runs.csv、summary.csv、可选轨迹）
 ```
 
 主要入口：
@@ -64,21 +64,15 @@ ExperimentCase + ExperimentDefinition + ExperimentExecutionOptions
 - [ExperimentCase](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentCase)
 - [ExperimentDefinition](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentDefinition)
 - [ExperimentExecutionOptions](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentExecutionOptions)
+- [ExperimentOutputOption](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentOutputOption)
+- [ExperimentOutputType](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentOutputType)
+- [ExperimentSummaryMetrics](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentSummaryMetrics)
 - [ExperimentGroupFactory&lt;TConfiguration&gt;](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentGroupFactory`1)
 - [ExperimentGroupContext](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentGroupContext)
 - [ExperimentGroupSetup](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentGroupSetup)
 - [ExperimentRunner](xref:Anastasya.Metaheuristics.Experiments.Execution.ExperimentRunner)
-- [ExperimentResult](xref:Anastasya.Metaheuristics.Experiments.Results.ExperimentResult)
-- [ExperimentCaseResult](xref:Anastasya.Metaheuristics.Experiments.Results.ExperimentCaseResult)
-- [ExperimentRunResult](xref:Anastasya.Metaheuristics.Experiments.Results.ExperimentRunResult)
-- [ExperimentExecutionStatus](xref:Anastasya.Metaheuristics.Experiments.Results.ExperimentExecutionStatus)
-- [BestPositionMatrix](xref:Anastasya.Metaheuristics.Experiments.Results.BestPositionMatrix)
-- [ExperimentStatistics](xref:Anastasya.Metaheuristics.Experiments.Results.ExperimentStatistics)
-- [ExperimentRunCounts](xref:Anastasya.Metaheuristics.Experiments.Results.ExperimentRunCounts)
-- [NumericStatistics](xref:Anastasya.Metaheuristics.Experiments.Results.NumericStatistics)
-- [DurationStatistics](xref:Anastasya.Metaheuristics.Experiments.Results.DurationStatistics)
 
-按任务学习配置、参数网格、算法与场景比较，见[Experiments 教程](../guides/user-guide.md#使用-experiments-组织重复实验)；沿模块、工厂和调度调用链阅读实现，见[开发者手册的 Experiments 章节](../architecture/developer-guide.md#接入-experiments)。当前这些入口返回内存结果，库尚未提供实验结果文件保存或归档读取入口。
+`RunAsync` 返回 `Task`。完成后从批次文件读取状态、数值和缺失统计。配置、执行和读取示例见 [Experiments 教程](../guides/user-guide.md#使用-experiments-组织重复实验)，列和取值规则见 [SPEC-0016](../specs/SPEC-0016-experiment-csv-results/spec.md)。
 
 ## 实现自己的策略
 

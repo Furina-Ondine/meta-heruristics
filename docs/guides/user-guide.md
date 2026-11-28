@@ -31,7 +31,7 @@ ContinuousProblem + IOptimizer + OptimizationRunOptions
 ```text
 ExperimentCase + ExperimentDefinition + ExperimentExecutionOptions
     → ExperimentRunner.RunAsync
-    → ExperimentResult
+    → 批次目录（runs.csv、summary.csv、可选轨迹）
 ```
 
 适合用多个 seed 重复运行、比较多个配置、限制总并发并汇总统计。
@@ -158,7 +158,7 @@ Objective 可以返回有限值或正负 Infinity；Infinity 会按最小化/最
 
 Constraint 可以返回非负有限值或 `+Infinity`；后者表示无界的不可行程度。负值、`-Infinity` 和 `NaN` 都是无效结果。这里的规则只约束评价结果，不会让 Core 扫描或修复候选位置。
 
-Experiment 的目标统计可能无法定义：样本同时含正负 Infinity 时 Mean 为 `null`，偶数样本的两个中间值为相反 Infinity 时 Median 为 `null`，多样本含任意 Infinity 时 StandardDeviation 为 `null`。Minimum 和 Maximum 始终保留。输出统计时应显式处理 `null`，不要把它显示成零或 `NaN`。
+目标值统计中，样本同时含正负 Infinity 时均值未定义，偶数样本的两个中间值为相反 Infinity 时中位数未定义。每项指标没有样本或只有一个样本时，样本标准差未定义；目标值有多个样本且含任意 Infinity 时也一样。CSV 将未定义值留空，多个相同的有限样本产生数值零。
 
 ### 改变停止方式
 
@@ -222,7 +222,7 @@ Experiment
 
 ### 声明并执行一个 Case
 
-先确定重复次数，并为每次运行指定 seed。实验的随机输入和全局并发上限通过执行选项提供，教程的所有 Case 共用以下三个 seed：
+执行选项指定输出根目录、随机输入和全局并发上限。教程使用临时输出根目录及四个显式批次标识，所有 Case 共用以下三个 seed：
 
 [!code-csharp[执行选项](../../examples/Metaheuristics.ExperimentTutorial/Program.cs#execution-options)]
 
@@ -234,43 +234,38 @@ Case 的第 `0`、`1`、`2` 次运行分别使用列表中对应的 seed。不�
 
 `id` 用于在定义和结果之间识别这个 Case，在同一个实验内必须唯一。库将它视为一个标识，不解析其中的算法名称或参数。`configuration` 保存刚才的配置；工厂 lambda 的第一个参数会收到这个配置，第二个参数是当前执行组的上下文，本例用 `_` 忽略它。
 
-`repetitions` 指定要进行多少次完整求解。本例设为 `3`，因此同一个配置会运行三次；每次运行最多迭代 `10` 次，这是前面的 `MaxIterations` 决定的。重复次数与算法迭代次数属于不同层次。
+`repetitions` 指定完整求解的次数。本例设为 `3`，每次运行最多迭代 `10` 次。`conditions` 由调用方从实际配置提取，列名和单位应保持一致；例如 `population_size` 从 `PopulationSize` 读取。
 
 最后，将 Case 放入 `ExperimentDefinition`，交给 Runner 执行：
 
 [!code-csharp[执行实验](../../examples/Metaheuristics.ExperimentTutorial/Program.cs#execute-experiment)]
 
-声明 Case 和定义时不会启动优化；`RunAsync` 才会创建执行环境并运行。返回的 `ExperimentResult` 是这一次执行的内存结果快照。这里省略了 `runGroupCount`，默认只有一个 Group，因此三次 run 顺序执行。即使全局上限是 `2`，Runner 也不会自动把一个 Group 拆开。
-完整示例随后打印结果。正常完成时，这一段的输出开头为：
-
-```text
-=== Single Case (Succeeded) ===
-Cases: 1; runs: 3
-```
-
-接下来可以检查这三次运行的状态、数值和位置。
+`RunAsync` 创建批次并执行。这里省略了 `caseMaxConcurrency`，默认三次 run 顺序执行。任务完成后，教程打印 `single-case` 批次的目录，里面有三条 run 明细和一条 Case 汇总。
 
 ### 读取并解释结果
 
-结果保持与实验定义对应的层次。`ExperimentResult.Cases` 按定义顺序包含各 Case 的结果，每个 Case 的 `Runs` 按 repetition 下标排列。完成顺序不会改变这些下标，因此可用 `CaseId` 和 `RepetitionIndex` 定位一次运行，再用 `Seed` 核对它的随机输入。
+`runs.csv` 记录每个计划 run 的状态与可取得的结果。用 `batch_id`、`case_id`、`repetition_index` 定位记录，用 `seed` 核对随机输入。行按提交顺序写入，需要按 repetition 展示时由读取方排序。`position` 是 JSON 数组，`trace_file` 指向批次内的独立轨迹文件。
 
-首先查看状态和样本数量，然后解释数值。本例的 `PrintResults` 遍历各个 `caseResult`，读取 Case 的状态计数及最佳目标值均值：
+`summary.csv` 每个 Case 一行。目标值只统计成功且可行的样本，迭代数、评价次数和耗时统计全部成功样本。结合状态计数和 `feasible_rate` 判断统计覆盖程度。默认输出目标值和耗时的统计列，可按指标或按列选择 `SummaryMetrics`。例如 `ExperimentSummaryMetrics.Default | ExperimentSummaryMetrics.EvaluationsMean` 会加入评价次数均值。`peak_concurrent_runs` 是该 Case 实际重叠求解的峰值。
 
-[!code-csharp[读取 Case 统计](../../examples/Metaheuristics.ExperimentTutorial/Program.cs#case-statistics)]
+用 Python 读取教程打印的批次目录，保留完整 seed，并区分空位置与空数组：
 
-`counts` 包含全部计划 run 的成功、失败、取消和未开始数量。`BestObjective`、`Iterations`、`Evaluations` 和 `Duration` 则只统计成功完成的 run，提供均值、中位数、最小值、最大值和样本标准差。如果没有成功 run，相应指标对象为 `null`。示例中的 `FormatNullable` 仅负责显示，将未定义值输出为 `undefined`。含 Infinity 的目标值还可能使部分统计不可定义，具体规则见[NaN 与 Infinity](#理解-nan-与-infinity)和 API Reference。
+```python
+import csv
+import json
+from pathlib import Path
 
-这一区别会直接影响比较结论。例如，计划运行 30 次、其中只有 2 次成功的 Case，均值描述的是这 2 个成功样本。它不能替代成功数量，也不能与 30 次全部成功的 Case 只按均值排序。因此，统计值与状态计数应一起读取。
+batch = Path(input("批次目录：").strip())
+with (batch / "runs.csv").open(encoding="utf-8", newline="") as source:
+    for row in csv.DictReader(source):
+        position = json.loads(row["position"]) if row.get("position") else None
+        print(row["case_id"], int(row["seed"]), row["status"], position)
+with (batch / "summary.csv").open(encoding="utf-8", newline="") as source:
+    for row in csv.DictReader(source):
+        print(row["case_id"], row["status"], row["objective_sample_count"], row["objective_mean"])
+```
 
-需要检查某次求解时，遍历 `caseResult.Runs`。成功 run 的 `Summary` 包含最佳评价、实际迭代数、评估数、持续时间和终止原因；失败或取消记录可以从 `Exception` 检查原因。`Succeeded` 表示执行正常结束，不保证解满足约束、达到目标精度或成为数学上的全局最优。统计也不会按约束可行性再筛选，约束情况应检查 `Summary.BestEvaluation`。
-
-最佳位置单独存放在 Case 的 `BestPositions` 矩阵中，每一行对应一个 repetition。遍历 run 时，可以这样取得成功运行的位置副本：
-
-[!code-csharp[读取最佳位置](../../examples/Metaheuristics.ExperimentTutorial/Program.cs#best-position)]
-
-失败、取消和未开始的 run 没有有效位置；如果所有执行环境都未成功建立位置矩阵，`BestPositions` 为 `null`。Runner 已在下一次运行重置 Optimizer 之前复制位置，因此这里读取的是结果快照，可以在实验结束后继续使用。
-
-结果保留 `CaseId`，但不携带原始 `TConfiguration`。教程因此另外维护由 `CaseId` 索引的配置字典，读取时用 `configurations[caseResult.CaseId]` 关联。这个字典属于调用方；它也说明了当前结果中没有自动归档实验条件的能力。
+需要合并批次时，先核对条件和单位，再用带来源的原始 run 重算统计。批次均值和标准差不能作为原始样本。完整字段与数值规则见 [SPEC-0016](../specs/SPEC-0016-experiment-csv-results/spec.md)。
 
 ### 展开参数网格
 
@@ -282,7 +277,7 @@ Cases: 1; runs: 3
 
 两组参数各有两个取值，因此这里得到四个 Case；每个 Case 重复三次，共有十二个 run。`CreateCase` 是教程中封装前面 Case 构造语句的辅助方法，没有额外的参数搜索协议。将 `gridCases` 传给 `new ExperimentDefinition(gridCases)` 后，仍使用同一个 `ExperimentRunner.RunAsync` 执行。
 
-`gridConfigurations` 同时记录了每个 `CaseId` 对应的条件。标识中包含参数名称只是为了方便阅读，后续分析应通过这份结构化配置关联条件，避免从名称反向解析数值。
+两张表的 `population_size` 和 `max_iterations` 列记录实际参数，可直接用于筛选和比较。
 
 ### 比较不同算法
 
@@ -292,7 +287,7 @@ Cases: 1; runs: 3
 
 工厂据此创建不同 Optimizer，结果仍按各自 Case 收集。相同 repetition 的 seed 虽然对齐，不同算法取随机数的次数和顺序可能不同；这不保证它们实际消费相同的随机序列。
 
-预算的选择也要对应比较目的。相同的种群与迭代上限不意味着相同的目标评估次数，不能据此直接得出算法效率结论。若关心固定评估预算下的解质量，应选择对应停止条件，并检查实际的 `Summary.Evaluations`。停止条件在初始化和完整迭代边界检查，因此评估预算也可能在一次迭代内被跨过。教程展示的是比较实验的组装方式，算法优劣需要另行设计可比的实验。
+预算应对应比较目的。若关心固定评估预算下的解质量，选择对应停止条件，并检查明细的 `evaluations`。停止条件在初始化和完整迭代边界检查，因此评估预算可能在一次迭代内被跨过。
 
 ### 比较不同问题场景
 
@@ -308,7 +303,7 @@ Cases: 1; runs: 3
 
 一个 repetition 对应一个独立的运行 Context、随机源和评估计数。即使顺序运行复用了同一个 Optimizer 的数组，算法也必须在每次开始时重置搜索状态。调用方的 Objective、Initializer 和 Repair 同样不能把上一次运行的可变状态带入下一次。
 
-seed 根据实验计划中的 repetition 下标确定，不根据实际完成顺序确定。改变执行组拆分或全局并发上限，不应改变同一 repetition 的 seed。显式 seed 列表在启动时复制所需前缀，结果的 `Seeds` 和各 run 的 `Seed` 可以用于检查计划。
+seed 按 repetition 下标确定。改变执行组拆分或全局并发上限，同一 repetition 的 seed 保持不变。显式 seed 列表在启动时复制所需前缀，可从 `runs.csv` 的 `seed` 列核对计划。
 
 复现实验还要求保留配置、组件选择以及相同的库版本、运行时和执行设置。自定义组件应使用当前 run 提供的随机源，不要使用 `Random.Shared`、当前时间播种或跨运行共享的随机流。一个 seed 标识一次计划运行；它不能单独代替完整的实验条件。
 
@@ -316,7 +311,7 @@ seed 根据实验计划中的 repetition 下标确定，不根据实际完成顺
 
 Case 是比较和统计的单位，RunGroup 是执行环境的复用单位。一个 Group 内的 run 顺序执行，共享这套环境的物理工作区；不同 Group 使用独立的 Problem、Optimizer 和 RunOptions，可以并发执行。改变 Group 数量改变的是任务拆分与资源使用，同一个 Case 的配置和计划 seed 保持不变。
 
-Case 的 `runGroupCount` 默认为 `1`。希望同一 Case 的重复运行也有并行机会时，可以在创建 Case 时增大它，但不能超过重复次数。例如，五次 run 分成两个 Group，分别执行 repetition `0、1、2` 和 `3、4`。这需要两套独立执行环境，而不是让同一个 Optimizer 同时处理两次运行。
+Case 的 `caseMaxConcurrency` 默认为 `1`，范围为 `1` 到 `repetitions`。例如，五次 run 配置上限为 `2` 时拆成两个 Group，分别执行 repetition `0、1、2` 和 `3、4`，各用一套独立环境。
 
 `GlobalMaxConcurrency` 决定整个实验最多同时执行多少个 Group，默认使用逻辑处理器数量。它是全局上限，不是每个 Case 都能使用的并发配额。只有一个 Group 时，增大全局上限不会让组内并行；Group 很多时，上限又可以限制同时占用的 CPU 和工作区。
 
@@ -324,15 +319,15 @@ Case 的 `runGroupCount` 默认为 `1`。希望同一 Case 的重复运行也有
 
 ### 失败、取消与部分结果
 
-实验输入错误与运行失败发生在不同阶段。无效的并发上限、重复的 CaseId 或不足的 seed 列表会在相应入口直接抛出异常。执行阶段的组件创建和求解异常则按现有机制记录到结果中；`RunAsync` 正常返回后，仍需要检查状态计数和逐 run 记录。
+无效的输出设置、重名批次、冲突条件列和不足的 seed 列表会在工厂启动前报错。执行阶段的工厂和求解异常通常写入 `error_type`、`error_message`；任务完成后应检查两张表中的状态。保存失败会停止后续工作并使任务出错，即使已经请求取消。
 
 一次 run 失败时，已经完成的结果保留。Runner 停止使用当前环境，如果该 Group 还有剩余 run 且实验未取消，就重新请求工厂创建环境后继续。如果首次创建环境失败，该 Group 的全部 run 记为失败；如果重建失败，尚未执行的部分记为失败。其他 Group 可以继续执行。这个边界意味着，“丢掉一个失败 run 后继续”依赖工厂能重新创建有效环境，不能假定任意错误都只影响一个 run。
 
-通过 `RunAsync` 的取消令牌请求停止时，Runner 保留已经完成的结果，停止领取新 Group，并协作取消运行中的求解。因取消退出的 run 标为 `Canceled`，尚未开始的 run 标为 `NotStarted`。输入有效且启动前已经取消时，不调用工厂，返回未开始的结果。取消无法强行打断任意用户代码；取消异常的准确识别规则及环境重建边界见[开发者架构手册](../architecture/developer-guide.md#结果失败与取消)。
+请求取消时，Runner 停止投放新 Group，并协作停止在途求解。因取消退出的 run 标为 `Canceled`，尚未开始的 run 补记为 `NotStarted`。输入有效且启动前已取消时，批次仍写出所有计划记录，Case 状态为 `NotStarted`。取消和恢复规则见[开发者架构手册](../architecture/developer-guide.md#结果失败与取消)。
 
 ### 结果的生命周期
 
-当前结果保存在内存中，Runner 尚未提供 CSV、配置归档、断点恢复或实时进度通知。若启用了 Trace，成功 run 的 `Summary.Trace` 也只是返回结果中的轨迹数据。进程结束后，内存结果不会自动恢复。需要长期保存时，应由调用方读取结果并写入自己的存储格式，同时保留与 CaseId 关联的实验条件记录。
+Runner 逐 run 提交明细，逐 Case 提交汇总。两张表分别缓冲，在运行过程中看到的记录进度可能不同。正常完成或协作取消会写完并关闭文件。运行期间或进程中断后，只读取到最后一个引号外的 LF，再按 UTF-8 解码和解析完整记录。默认保存位置。轨迹文件需要 Core 的 `Trace` 采集配置和输出的 `SaveTrace` 都开启；默认只开启后者。
 
 ### 运行完整示例
 
@@ -342,11 +337,17 @@ Case 的 `runGroupCount` 默认为 `1`。希望同一 Case 的重复运行也有
 dotnet run --project examples/Metaheuristics.ExperimentTutorial/Metaheuristics.ExperimentTutorial.csproj --configuration Release
 ```
 
-四段输出的 Case/run 数量分别是 `1/3`、`4/12`、`2/6` 和 `2/6`，合计九个 Case、二十七次 run。先检查这些结构和状态，再查看数值；示例不依赖某个固定目标值判断算法优劣。
+教程打印四个批次目录。对应的 Case/run 数量分别是 `1/3`、`4/12`、`2/6` 和 `2/6`，合计九个 Case、二十七次 run。
 
 这些片段来自同一个可运行源码文件，并非各自独立的程序。仓库 Markdown 中的 `[!code-csharp...]` 会在生成 DocFX 网站时展开；直接阅读源码时可查看完整 [Program.cs](../../examples/Metaheuristics.ExperimentTutorial/Program.cs)，网站生成步骤见 [API Overview](../api/overview.md#生成-api-reference)。
 
-继续阅读时，参数和成员级契约见 [`ExperimentCase<TConfiguration>`](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentCase`1)、[`ExperimentGroupSetup`](xref:Anastasya.Metaheuristics.Experiments.Configuration.ExperimentGroupSetup)、[`ExperimentRunner`](xref:Anastasya.Metaheuristics.Experiments.Execution.ExperimentRunner) 与 [`ExperimentResult`](xref:Anastasya.Metaheuristics.Experiments.Results.ExperimentResult) 的 API Reference；运行状态、模块关系和源码入口见[开发者架构手册](../architecture/developer-guide.md#接入-experiments)。
+参数和成员入口见 [API Overview](../api/overview.md#运行重复实验)。运行边界、模块关系和源码入口见[开发者架构手册](../architecture/developer-guide.md#接入-experiments)。
+
+### 从内存结果 API 迁移
+
+- 用 `new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, outputRoot))` 配置新入口，`await RunAsync(...)` 完成执行与保存。已有脚本需要确定路径时可指定 `BatchId`。
+- 用 `runs.csv` 替换 `ExperimentRunResult` 及 `BestPositionMatrix`，用 `summary.csv` 替换 `ExperimentCaseResult` 和统计对象。旧的 `ExperimentResult` 已移除。统计标准差的空字段表示未定义。
+- 将 `RunGroupCount` 和命名参数 `runGroupCount` 改为 `CaseMaxConcurrency` 和 `caseMaxConcurrency`。工厂通过 `FirstRepetition`、`RepetitionCount` 和 `ReadOnlySpan<ulong> Seeds` 读取连续计划。
 
 ## 替换策略
 
