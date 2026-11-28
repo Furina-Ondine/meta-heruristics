@@ -1,14 +1,14 @@
 # RunGroup 调度基准
 
-本文记录 RunGroupPlan 已经完成拆分和交错后，不同全局有界并发实现的对照结果。它只评估调度器，不改变 Experiment 的公共行为。
+本文保留固定 Worker 仍是生产实现时的调度对照。模拟的 Group 只做同步计算，测量范围限于调度。当前批次采用 `Parallel.ForEachAsync` 和异步文件保存，实际保存成本见 [SPEC-0016 验证](../specs/SPEC-0016-experiment-csv-results/verification.md#代表性批次成本)。
 
 ## 要回答的问题
 
-当前 `ExperimentRunner` 创建固定数量的长期 Worker Task。每个 Worker 从一个加锁的惰性枚举器中取得下一个 RunGroupPlan，并同步执行该计划。
+测量基线的 `ExperimentRunner` 创建固定数量的长期 Worker Task。每个 Worker 从一个加锁的惰性枚举器中取得下一个 RunGroupPlan，并同步执行该计划。
 
 这与 `Parallel.ForEachAsync` 的 worker-loop 结构接近，但仍需与以下替代方案对照：
 
-- 固定 Worker + 共享枚举器，即当前生产实现；
+- 固定 Worker + 共享枚举器，即测量基线；
 - [`Parallel.ForEachAsync`](https://learn.microsoft.com/dotnet/api/system.threading.tasks.parallel.foreachasync)；
 - 在线程池 Task 中运行同步 `Parallel.ForEach`；
 - 每个计划创建一个 Task，所有 Task 等待容量为 `workerCount` 的 `SemaphoreSlim`。
@@ -61,7 +61,7 @@ dotnet run --project benchmarks/Metaheuristics.Benchmarks/Metaheuristics.Benchma
 
 ### 同步 Runner 补测
 
-上述五种方法保留了当前 `RunAsync` 的异步外形。为评估同步 `ExperimentRunner.Run`，使用相同环境和轮次另测三种同步入口：调用线程同步等待固定 Worker、调用线程直接进入 `Parallel.ForEach`，以及调用线程同步等待信号量后创建工作 Task。
+上述五种方法保留了当时 `RunAsync` 的异步外形。为评估同步 `ExperimentRunner.Run`，使用相同环境和轮次另测三种同步入口：调用线程同步等待固定 Worker、调用线程直接进入 `Parallel.ForEach`，以及调用线程同步等待信号量后创建工作 Task。
 
 | 调度方式 | 全短 | 全长 | 长短交替 | 单一长尾 | Work item/次 | 分配/次 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -73,12 +73,12 @@ dotnet run --project benchmarks/Metaheuristics.Benchmarks/Metaheuristics.Benchma
 
 `Completed Work Items` 是线程池处理的 work item 数，不是操作系统上下文切换次数。它能反映任务排队和恢复边界，并说明信号量方案提供了更多发生上下文切换的机会；若要报告精确的 OS context-switch 次数，需要另用 ETW/WPA 对较长的独立运行采样，不能从该列直接换算。
 
-## 结论
+## 当时的选型结论
 
-- 当前固定 Worker 实现确实可以看作一个面向同步 RunGroupPlan 的简化 `Parallel.ForEachAsync`。两者都是少量长期 Worker 动态领取下一项。
+- 基线的固定 Worker 实现相当于面向同步 RunGroupPlan 的简化 `Parallel.ForEachAsync`。两者都是少量长期 Worker 动态领取下一项。
 - 不采用“先为全部计划创建 Task、Task 内等待共享信号量”作为生产实现。它会提前物化全部计划对应的 Task 和 continuation，与“不为所有 Group 预建 Task”的现有契约冲突，而且本次基准没有显示吞吐收益。
-- “生产者先等待信号量，获得槽后再创建 Task”满足按槽位惰性投放，也比前一种信号量方案节省约一半分配；但仍产生每计划 Task 和生产者恢复，当前没有相对于固定 Worker 的收益。
+- “生产者先等待信号量，获得槽后再创建 Task”满足按槽位惰性投放，也比前一种信号量方案节省约一半分配；但仍产生每计划 Task 和生产者恢复，本次测量未观察到相对于固定 Worker 的收益。
 - 若保留异步 API，`Parallel.ForEachAsync` 可以作为减少自定义调度代码的候选，但本次数据没有给出性能迁移动机。
 - 若将 Experiment 改成同步 `Run`，直接 `Parallel.ForEach` 与同步等待固定 Worker 的吞吐相当。前者避免占用一个只等待的调用线程并减少自定义调度代码，是更自然的候选；替换前仍须保持部分取消、继续失败、停止生成新计划和不向调用方抛出取消异常等语义。
 - 无论同步还是异步，都不采用每计划 Task 的信号量方案。生产者侧先获得槽位可以减少 waiter 和分配，但不能消除每计划 Task 的累计调度成本。
-- 单一长尾下四种方案耗时几乎相同。调度器不能拆分已经开始执行的 RunGroupPlan；长尾利用率仍主要由用户选择 `RunGroupCount`、每组包含的 repetition 数量以及计划顺序决定。
+- 单一长尾下四种方案耗时几乎相同。调度器不能拆分已经开始执行的 RunGroupPlan；长尾利用率主要由当时的 `RunGroupCount`、每组包含的 repetition 数量以及计划顺序决定。

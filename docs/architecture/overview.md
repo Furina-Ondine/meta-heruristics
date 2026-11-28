@@ -24,8 +24,8 @@
 | --- | --- |
 | Core | 连续 Problem、策略协议、评估与比较、运行 Context、封闭随机源、停止、轨迹、汇总及单次 Runner；只提供单点评估契约 |
 | Algorithms | 内置连续优化器、强类型参数、Optimizer 私有种群/缓冲及私有 SIMD 算术 |
-| Experiments | typed Case、RunGroup 计划、seed 排程、有界 Worker、部分失败/取消、结果存储与统计 |
-| Examples | 单次运行、内置算法及可替换 Optimizer 的实验组装示例 |
+| Experiments | 强类型 Case、RunGroup 计划、seed 排程、有界调度、失败与取消记录、批次 CSV 输出及 Case 统计 |
+| Examples | 单次运行、内置算法及可替换 Optimizer 的实验组装示例；参数网格、算法和场景比较教程 |
 | Tests | Core、算法、Experiment 的契约、数值、隔离与生命周期测试 |
 | Benchmarks | 局部内核、随机采样、完整 run、工作区复用及 RunGroup 调度对照 |
 
@@ -73,13 +73,15 @@ Core 不引用其他仓库项目，Algorithms 与 Experiments 彼此不依赖。
 ```text
 Cases + repetition/seed 计划
   → 稳定的 RunGroup plans
-  → 有界长期 Worker 领取计划
+  → 有界调度 Group
   → Group factory 创建独占 Problem / Optimizer / RunOptions
-  → Group 内顺序运行，保存每次 Summary 与最佳位置副本
-  → 按 Case/repetition 位置组织结果并统计
+  → Group 内顺序求解，把当前 run 的结果提交到批次文件
+  → Case 累计所选统计样本，完成后提交汇总并释放样本
 ```
 
-RunGroupCount 控制每个 Case 的拆分，所有 Group 受统一并发上限约束。seed 与结果定位不依赖 Worker 完成顺序。一次非取消运行异常会记录失败并为剩余 repetition 重建 Group 环境；取消返回已完成的部分实验结果。单次 Runner 的取消则抛出异常，不能混同两种入口的结果语义。实现入口见 [ExperimentRunner](../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs)，调度证据见 [RunGroup 基准](../benchmarks/run-group-scheduling.md)。
+`CaseMaxConcurrency` 控制每个 Case 的拆分，`GlobalMaxConcurrency` 约束活跃 Group 总数。seed 和 run 身份由计划确定，文件按提交顺序写入。运行失败时记录原因并按需重建 Group 环境。协作取消后补齐未开始的记录并关闭输出文件；保存失败通过 `RunAsync` 的任务报告。实现入口见 [ExperimentRunner](../../src/Metaheuristics.Experiments/Execution/ExperimentRunner.cs)，结果所有权见 [ADR-0028](../decisions/0028-file-owned-experiment-results.md)。
+
+`TConfiguration` 是调用方自定义的配置类型。Case 将它交给工厂以创建 Problem、Optimizer 和 RunOptions。调用方从实际配置提取要保存的条件，Experiments 将这些条件作为 CSV 列随 CaseId 写入。可运行用例见 [Experiments 教程](../guides/user-guide.md#使用-experiments-组织重复实验)，模块与源码入口见[开发者手册](developer-guide.md#接入-experiments)。
 
 ## 所有权与生命周期
 
@@ -90,14 +92,16 @@ RunGroupCount 控制每个 Case 的拆分，所有 Group 受统一并发上限�
 | Context / RandomSource | Runner 为每个 run 新建 | 不带出 run、不跨 Group 共享，不是可替换随机后端 |
 | 种群和样本缓冲 | Optimizer | 跨正常顺序 run 复用物理存储，Reset 完整重置逻辑状态；只读本次已写入区间 |
 | Stopping Condition | 调用方配置 | 可重入，不存 run 级状态，允许并发调用 |
-| BestPosition | 借用 Optimizer 工作区 | 非独立快照；需要持久化时复制，Experiment 在后续 run 前保存副本 |
-| Summary / 实验结果 | 返回给调用方 | Summary 保存标量结果和轨迹；实验结果另存各 run 的位置与执行状态 |
+| BestPosition | 借用 Optimizer 工作区 | 保存实验位置时在下一次 Reset 前编码 |
+| 单次 Summary | Core 返回给调用方 | 包含当前 run 的标量和采集轨迹；Experiments 提交当前行后释放引用 |
+| Case 统计样本 | 同一 Case 的 Group 共享 CaseState | 累计所选标量，提交 Case 汇总后释放 |
+| 实验结果文件 | 每次 `RunAsync` 持有本地批次 | 主表在当前批次内共享，轨迹文件由所属 run 保存并关闭 |
 
 IOptimizer 不保证线程安全，也不要求 IDisposable。具体借用、异常和成员生命周期以 [OptimizationContracts](../../src/Metaheuristics.Core/Execution/OptimizationContracts.cs) 的 XML 与生成式 API Reference 为准。
 
 ## 数值、随机与 SIMD 现状
 
-目标值允许正负 Infinity、拒绝 NaN；约束违背量允许非负有限值及正 Infinity。统计中的未定义结果通过 nullable 表达，不以零或 NaN 代替。默认 Repair 为 Clamp `[0,10]`；同形状标量或逐维向量端点在创建时分派，Reflect 当前使用标量循环。特殊值与比较规则见 [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md) 和 [SPEC-0007](../specs/SPEC-0007-repair-boundary-shape-specialization/spec.md)。
+目标值允许正负 Infinity、拒绝 NaN；约束违背量允许非负有限值及正 Infinity。CSV 中未定义统计留空，包括该指标只有一个样本时的标准差。默认 Repair 为 Clamp `[0,10]`；同形状标量或逐维向量端点在创建时分派，Reflect 当前使用标量循环。详见 [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md)、[SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md) 和 [SPEC-0007](../specs/SPEC-0007-repair-boundary-shape-specialization/spec.md)。
 
 RandomSource 由 Core 所有：单值与批量入口分别推进独立状态；批量宽度由 Vector<T>.Count 决定，不保证跨宽度批量序列一致。相同版本、运行时与执行设置下复现；Group 拆分和调度不改变 seed 排程。当前行为见 [SPEC-0010](../specs/SPEC-0010-simd-random-sampling/spec.md)，决策及旋转指令的局部例外见 [ADR-0024](../decisions/0024-adaptive-vector-random-api.md)。
 
@@ -105,6 +109,7 @@ Algorithms 使用私有 512/256/128 完整块级联与标量尾部，源码生�
 
 ## 已知限制与证据范围
 
+- 实验数据保存到本地批次。进程中断时可消费已写出的完整 CSV 记录；归档读取、跨批次合并与重新统计由调用方处理。文件可见性和中断边界见 [SPEC-0016](../specs/SPEC-0016-experiment-csv-results/spec.md#fr-006逐-run-输出与进程中断)。
 - 当前随机源报告有本机 128/256/512 位矩阵；[SPEC-0011 至 SPEC-0014 的算法报告](../specs/simd-review.md)有普通硬件环境的完整 run 和受限 Vector128 局部测量。该证据只覆盖报告中的算法与版本；位宽矩阵不能自动解释为仅 AVX2 或 ARM64 实测。
 - 这些算法报告尚未提供仅 AVX2 和 ARM64 的完整性能覆盖；部分历史报告缺少稳定的被测源码身份或原始报告。详见各 Verification 的证据限制，不据此宣称所有平台性能通过。
 - 固定迭代完整 run 数据衡量执行吞吐，不表示达到给定精度的求解时间。源码或运行时变更后，旧性能证据不能自动代表新版本。

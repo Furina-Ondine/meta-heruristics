@@ -33,46 +33,41 @@ var experiment = new ExperimentDefinition(
         configuration: new AlgorithmCaseConfiguration(OptimizerKind.Bat, 2, 32, 50),
         repetitions: 4,
         createGroup: static (configuration, _) => CreateGroup(configuration),
-        runGroupCount: 1),
+        caseMaxConcurrency: 1),
     new ExperimentCase<AlgorithmCaseConfiguration>(
         id: "sphere-pso",
         configuration: new AlgorithmCaseConfiguration(OptimizerKind.Pso, 2, 32, 50),
         repetitions: 4,
         createGroup: static (configuration, _) => CreateGroup(configuration),
-        runGroupCount: 1),
+        caseMaxConcurrency: 1),
     new ExperimentCase<AlgorithmCaseConfiguration>(
         id: "sphere-firefly",
         configuration: new AlgorithmCaseConfiguration(OptimizerKind.Firefly, 2, 32, 50),
         repetitions: 4,
         createGroup: static (configuration, _) => CreateGroup(configuration),
-        runGroupCount: 1),
+        caseMaxConcurrency: 1),
     new ExperimentCase<AlgorithmCaseConfiguration>(
         id: "sphere-cuckoo",
         configuration: new AlgorithmCaseConfiguration(OptimizerKind.Cuckoo, 2, 32, 50),
         repetitions: 4,
         createGroup: static (configuration, _) => CreateGroup(configuration),
-        runGroupCount: 2),
+        caseMaxConcurrency: 2),
 ]);
 
-var experimentResult = await ExperimentRunner.RunAsync(
+var outputRoot = Directory.CreateTempSubdirectory("metaheuristics-example-").FullName;
+const string batchId = "sphere-comparison";
+await ExperimentRunner.RunAsync(
     experiment,
-    new ExperimentExecutionOptions
+    new ExperimentExecutionOptions(new ExperimentOutputOption(ExperimentOutputType.Csv, outputRoot)
+    {
+        BatchId = batchId,
+    })
     {
         BaseSeed = 20260820,
         GlobalMaxConcurrency = 2,
     });
 
-Console.WriteLine($"Experiment status: {experimentResult.Status}");
-foreach (var caseResult in experimentResult.Cases)
-{
-    // 不同 Case 的相同 Repetition 使用 experimentResult.Seeds 中的同一个 seed。
-    var mean = caseResult.Statistics.BestObjective?.Mean;
-    var meanText = mean is double value
-        ? value.ToString("F6", CultureInfo.InvariantCulture)
-        : "undefined";
-    Console.WriteLine(
-        $"{caseResult.CaseId}: {caseResult.Statistics.Counts.Succeeded} succeeded; mean objective = {meanText}");
-}
+Console.WriteLine($"Experiment runs and summary: {Path.Combine(outputRoot, batchId)}");
 
 static ContinuousProblem CreateSphereProblem(int dimension)
 {

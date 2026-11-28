@@ -44,7 +44,9 @@
           "global.json",
           "src/**/*.cs",
           "examples/**/*.cs",
-          "benchmarks/**/*.cs"
+          "examples/Metaheuristics.ExperimentTutorial/Metaheuristics.ExperimentTutorial.csproj",
+          "benchmarks/**/*.cs",
+          "tests/Metaheuristics.Tests/Experiments/ExperimentRunnerTests.cs"
         ]
       }
     ],
@@ -55,7 +57,8 @@
     ],
     "globalMetadata": {
       "_appName": "Metaheuristics.NET",
-      "_appTitle": "Metaheuristics.NET API Reference"
+      "_appTitle": "Metaheuristics.NET API Reference",
+      "_appLogoUrl": "~/README.html"
     }
   }
 }

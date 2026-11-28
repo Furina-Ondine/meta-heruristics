@@ -97,9 +97,11 @@ Plan 使用 `Draft`、`Approved`、`Superseded`；Tasks 使用 `Pending`、`InPr
 
 Current 先读当前条款；Partial 先读包内适用范围，再定位仍有效需求。执行状态只报告该版本的实施进度。
 
+实验结果与样本筛选直接查 [SPEC-0016](./SPEC-0016-experiment-csv-results/spec.md)；单样本标准差查 [SPEC-0017](./SPEC-0017-single-sample-standard-deviation/spec.md)，其他特殊数值统计继续查 [SPEC-0001 的当前适用范围](./SPEC-0001-evaluation-special-values/spec.md#当前适用范围)。
+
 | 编号 | 主题 | 当前适用性 | 状态 |
 | --- | --- | --- | --- |
-| [SPEC-0001](./SPEC-0001-evaluation-special-values/spec.md) | 评估结果的特殊数值语义 | `Current` | `Implemented` |
+| [SPEC-0001](./SPEC-0001-evaluation-special-values/spec.md) | 评估结果的特殊数值语义 | `Partial` | `Implemented` |
 | [SPEC-0002](./SPEC-0002-continuous-algorithm-migration/spec.md) | 连续集中式算法迁移 | `Partial` | `Implemented` |
 | [SPEC-0003](./SPEC-0003-simd-repairs/spec.md) | SIMD 内置 Repair | `Partial` | `Implemented` |
 | [SPEC-0005](./SPEC-0005-algorithm-private-simd/spec.md) | 算法私有 SIMD 演进 | `Partial` | `Implemented` |
@@ -111,6 +113,8 @@ Current 先读当前条款；Partial 先读包内适用范围，再定位仍有�
 | [SPEC-0012](./SPEC-0012-cuckoo-batched-simd/spec.md) | Cuckoo 批量采样与 SIMD | `Current` | `Implemented` |
 | [SPEC-0013](./SPEC-0013-pso-simd-refinement/spec.md) | PSO SIMD 增量优化 | `Current` | `Implemented` |
 | [SPEC-0014](./SPEC-0014-firefly-simd-refinement/spec.md) | Firefly SIMD 增量优化 | `Current` | `Implemented` |
+| [SPEC-0016](./SPEC-0016-experiment-csv-results/spec.md) | 实验结果文件输出与统计生命周期 | `Current` | `Implemented` |
+| [SPEC-0017](./SPEC-0017-single-sample-standard-deviation/spec.md) | 单样本标准差表示为未定义 | `Current` | `Implemented` |
 
 ## 历史 package
 

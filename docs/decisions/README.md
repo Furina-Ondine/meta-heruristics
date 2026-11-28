@@ -20,7 +20,8 @@
 | --- | --- | --- |
 | 项目定位、依赖和版本 | [ENGINEERING](../../ENGINEERING.md)、[系统概览](../architecture/overview.md) | ADR-0001/0002/0003/0007 |
 | run/Group、状态所有权和随机性 | [ENGINEERING](../../ENGINEERING.md)、[SPEC-0010](../specs/SPEC-0010-simd-random-sampling/spec.md) | [ADR-0024](0024-adaptive-vector-random-api.md)；旧 RunGroup 决策仅供追溯 |
-| 单点评估和特殊数值 | [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md)、[开发者手册](../architecture/developer-guide.md) | ADR-0010 的适用范围、ADR-0015 |
+| 单点评估和特殊数值 | [SPEC-0001](../specs/SPEC-0001-evaluation-special-values/spec.md)、[SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md)、[开发者手册](../architecture/developer-guide.md) | ADR-0010 的适用范围、ADR-0015 |
+| 实验结果、统计样本与本地输出 | [SPEC-0016](../specs/SPEC-0016-experiment-csv-results/spec.md)、[SPEC-0017](../specs/SPEC-0017-single-sample-standard-deviation/spec.md) | [ADR-0028](0028-file-owned-experiment-results.md)、ADR-0015 |
 | Repair 边界和标量 Reflect | [SPEC-0007](../specs/SPEC-0007-repair-boundary-shape-specialization/spec.md) | ADR-0019 |
 | 算法 SIMD | [SIMD 联合规格](../specs/simd-review.md) | ADR-0025 |
 | 变更流程和文档有效性 | [ENGINEERING](../../ENGINEERING.md)、[规格规则](../specs/README.md) | ADR-0014 的保留部分、ADR-0026 |
@@ -41,6 +42,8 @@
 | [0024](0024-adaptive-vector-random-api.md) | 自适应 Vector 随机状态与向量采样 API | `Accepted` |
 | [0025](0025-direct-tensor-primitives-and-benchmark-execution.md) | 直接 TensorPrimitives 优先与算法基准执行 | `Accepted` |
 | [0026](0026-current-document-applicability.md) | 文档执行历史与当前适用性分离 | `Accepted` |
+| [0027](0027-run-result-snapshots-and-local-output.md) | 逐 run 结果快照与 Experiments 本地输出 | `Accepted` |
+| [0028](0028-file-owned-experiment-results.md) | 文件持有实验结果与 Case 标量统计 | `Accepted` |
 
 ## 历史 ADR
 
