@@ -38,4 +38,4 @@ dotnet run -c Release --no-build --project $benchmarkProject -- --peak-memory Sh
 
 两个规模采用同一 Case 网格、PSO 参数、并发和输出配置，共用 seed 序列前缀。每条命令启动独立进程，运行 10,000 或 100,000 次。输出通过校验的实际 run 数和进程峰值驻留字节。峰值从进程启动统计至批次返回后的读取点，含运行时初始化和用例准备。每个规模用三个独立进程测量并报告中位数和范围。
 
-保存源码修订、完整命令、实际运行时、CPU、ISA 和输出位置类型。向量相关用例以 worker 的能力探测为准。同一环境、参数和测量边界的数据可用于版本对照。
+保存源码修订、完整命令、实际运行时、CPU、ISA 和输出位置类型。向量相关用例以 worker 的能力探测为准。同一环境、参数和测量边界的数据可用于版本对照。首版实测命令及配置见 [SPEC-0018 验证](../specs/SPEC-0018-production-benchmarks/verification.md#命令)。

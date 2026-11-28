@@ -3,7 +3,7 @@
 ## 元数据
 
 - 编号：`SPEC-0018`
-- 状态：`Implementing`
+- 状态：`Implemented`
 - 当前适用性：`Current`
 - 创建日期：2026-11-28
 - 批准人：项目作者

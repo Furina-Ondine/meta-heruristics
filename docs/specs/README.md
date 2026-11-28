@@ -115,7 +115,7 @@ Current 先读当前条款；Partial 先读包内适用范围，再定位仍有�
 | [SPEC-0014](./SPEC-0014-firefly-simd-refinement/spec.md) | Firefly SIMD 增量优化 | `Current` | `Implemented` |
 | [SPEC-0016](./SPEC-0016-experiment-csv-results/spec.md) | 实验结果文件输出与统计生命周期 | `Current` | `Implemented` |
 | [SPEC-0017](./SPEC-0017-single-sample-standard-deviation/spec.md) | 单样本标准差表示为未定义 | `Current` | `Implemented` |
-| [SPEC-0018](./SPEC-0018-production-benchmarks/spec.md) | 生产库性能基准 | `Current` | `Implementing` |
+| [SPEC-0018](./SPEC-0018-production-benchmarks/spec.md) | 生产库性能基准 | `Current` | `Implemented` |
 
 ## 历史 package
 
