@@ -3,6 +3,8 @@
 - Spec：[生产库性能基准](./spec.md)
 - 最终结果：`Passed`
 
+本报告记录首版套件交付时已完成的验证。后续仅在具体性能优化时运行基准。 [工程规范](../../../ENGINEERING.md#生产库基准)
+
 ## 需求覆盖
 
 | 需求 | 实现位置 | 测试或基准 | 文档 | 结果 |
@@ -14,7 +16,7 @@
 
 ## 源码与环境
 
-- 被测源码 `e6b655b015236060e052f687af2c0891649380fc` 的独立快照。该版本沿用生产库和发布项目的实现，首次建立常设基准数据。
+- 被测源码为 `e6b655b015236060e052f687af2c0891649380fc` 的独立快照。
 - Windows 11 25H2（10.0.26200.9818），AMD Ryzen 7 9800X3D，8 核 16 线程，x64 RyuJIT，SDK 10.0.400、运行时 10.0.11、BenchmarkDotNet 0.15.8。批次写入 Windows 系统临时目录，所在卷为本机 NTFS。
 - BenchmarkDotNet 为各次测量应用高性能电源计划并恢复原计划。实际 worker 的 `Vector<double>.Count`、`Vector<ulong>.Count` 均为 4。Vector128、Vector256、Vector512 硬件加速可用，支持 AVX2、AVX512F、AVX512F.VL 与 FMA，AVX10v1 和 AdvSIMD 不可用。未设置 `DOTNET_MaxVectorTBitWidth`。
 
@@ -27,7 +29,7 @@
 
 ## 命令
 
-从被测提交的干净源码树恢复和编译。
+套件交付时，从被测提交的干净源码树恢复和编译。
 
 ```powershell
 dotnet restore Metaheuristics.NET.slnx --property:NuGetAudit=false --disable-build-servers -m:1
@@ -53,26 +55,9 @@ foreach ($sample in 1..3) {
 
 正式采样的自动校准迭代目标为 100 ms。Repair 和批次每迭代固定一次基准调用，实际时长取决于工作负载。托管分配取独立诊断运行中的 `Allocated`。
 
-## 首版正式数据
+## 测量输出与算法配置
 
-三层的时间和分配报告分别确认 49、288、3 个参数用例，按方法与参数一一匹配。Mean 和 Error 来自独立时间运行，Error 是 99.9% 置信区间的半宽。分配来自相同工作负载的独立诊断运行。全体 340 个用例的指标见[基准数据](evidence/README.md)。
-
-| 层 | 用例 | Mean | Error | 托管分配/操作 |
-| --- | --- | ---: | ---: | ---: |
-| Core | NextULong | 1.0231 ns | 0.0080 ns | 0 B |
-| Core | FillStandardNormal，长度 30 | 86.210 ns | 0.2635 ns | 0 B |
-| Core | RandomReset，长度 100，每次 Repair | 768.54 ns | 14.326 ns | 0 B |
-| Algorithms | PSO / Sphere，维度 30，seed 20260905，首次 | 84.23 μs | 1.660 μs | 117,732 B |
-| Algorithms | 同一 PSO 用例，复用工作区 | 74.87 μs | 0.848 μs | 419 B |
-| Experiments | ShortGrid10，每批次 | 37.93 ms | 5.742 ms | 36,191.73 KB |
-| Experiments | LongPso30，每批次 | 10.82 ms | 1.629 ms | 437.29 KB |
-| Experiments | MixedPso，每批次 | 21.50 ms | 0.352 ms | 423.05 KB |
-
-基准使用共享的逐维均匀初始化器，设置由用例定义确定。历史 SPEC-0016 批次数据使用当时的探针测量，当前结果建立独立基线。
-
-部分耗时用例波动较大。Firefly / Sphere 的首次运行在维度 160、seed 20261128 时，Error 为 18.139 ms，超过 Mean 15.697 ms。报告保留这次实测及误差，后续比较该用例时应重新采样。
-
-### 实际算法配置
+三层的时间和分配报告分别确认 49、288、3 个参数用例，按方法与参数一一匹配。耗时和误差取自时间运行，托管分配取自独立诊断运行。
 
 以下参数由 Algorithms 计量前输出的实际选项记录取得。Experiments 采用同一 PSO 默认配置，种群按各 Case 设置。
 
@@ -90,12 +75,7 @@ foreach ($sample in 1..3) {
 - 长度 30 的正态 Fill 独立重跑，四次填充的固定种子序列和随机状态续值一致。首值为 `0.3601934826035629`，末值为 `0.541897745161711`，下一回合首 lane 为 `0xC08F323F413D0AE2`。
 - 维度 30 的 Firefly / 带约束 Sphere 对两个 seed 分别重跑首次和复用。四个用例的评价数均为 1,984，移动 60,480 次，Repair 60,544 次。按 seed 核对初代可行和不可行数量分别为 21/43、32/32，最优目标值分别为 `363.20096209730582`、`360.26639637395982`，违背量为 0。两种工作区模式的结果一致。
 - 在同一 .NET 10.0.11 环境另用生产批次定义运行 ShortGrid10 与 ShortGrid100，全量校验 10,000 和 100,000 条记录。按 `case_id` 和 `repetition_index` 比较 ShortGrid10 与 ShortGrid100 的对应前缀，10,000 条记录的 Group、seed、状态、迭代、评价、目标值和位置一致。
-- 峰值在批次 API 返回后读取进程启动以来的峰值工作集。每个样本的两张 CSV 均关闭并通过验证。每个规模的 Case 为同一网格，每次调用分别完成 3,230,000 和 32,300,000 次评价。
-
-| 用例 | 实际 runs/批次 | 三次峰值（字节） | 中位数（字节） | 范围（字节） |
-| --- | ---: | --- | ---: | --- |
-| ShortGrid10 | 10,000 | 75,845,632 / 76,193,792 / 76,312,576 | 76,193,792 | 75,845,632–76,312,576 |
-| ShortGrid100 | 100,000 | 91,525,120 / 91,430,912 / 91,095,040 | 91,430,912 | 91,095,040–91,525,120 |
+- 两个规模各完成三次独立峰值采样。峰值在批次 API 返回后读取进程启动以来的峰值工作集，以字节报告。每个样本的两张 CSV 均关闭并通过验证。两个规模的 Case 为同一网格，每次调用分别完成 3,230,000 和 32,300,000 次评价。
 
 本次峰值计量覆盖原生 Windows x64。Windows 主机未提供可用 Linux 发行版。
 
@@ -115,7 +95,7 @@ foreach ($sample in 1..3) {
 | --- | --- | --- |
 | [架构概览](../../architecture/overview.md#项目与职责) | 已更新 | Benchmarks 职责改为三个生产层级，依赖图增加实际的 Experiments 引用。 |
 | [开发者手册](../../architecture/developer-guide.md#项目边界与验证) | 已更新 | 同步项目依赖并链接基准工程入口。 |
-| [生产库基准](../../benchmarks/README.md) | 已更新 | 新增基准入口，说明发现、筛选、独立时间和分配、峰值用例及跨版本测量条件。 |
+| [生产库基准](../../benchmarks/README.md) | 已更新 | 说明当前用例、各实现版本的构建与输出目录、时间和分配的计量口径，并提供可单独使用的峰值命令。 |
 | [RunGroup 调度报告](../../benchmarks/run-group-scheduling.md)、[本规格](spec.md#问题与动机) | 已更新 | 改用历史源码路径文字，旧命令标明适用版本。旧数据沿用，当前入口指向生产基准。 |
-| [ENGINEERING](../../../ENGINEERING.md)、[ADR 索引](../../decisions/README.md)、[ADR-0029](../../decisions/0029-production-benchmark-project-dependencies.md) | 已更新 | 批准时同步工程契约的依赖图，ADR 索引指向 ADR-0029；其决策范围接替 ADR-0003 的 Benchmarks 条款。 |
+| [ENGINEERING](../../../ENGINEERING.md)、[ADR 索引](../../decisions/README.md)、[ADR-0029](../../decisions/0029-production-benchmark-project-dependencies.md) | 已更新 | 同步 Benchmarks 依赖图和 ADR-0029 导航。生产库基准章节规定具体性能优化时选择相关用例，在同一环境测量参与比较的各实现版本。 |
 | [用户手册](../../guides/user-guide.md)、[API Overview](../../api/overview.md)、示例及运行时 XML | 无需更新 | 三个生产项目的公开契约、调用方式及输出格式均与基准重整前一致，现有示例使用同一运行时入口。 |
